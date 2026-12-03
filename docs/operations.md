@@ -1,0 +1,90 @@
+# Operations
+
+## D1 migrations
+
+```sh
+npx wrangler d1 migrations apply hanja --local
+npm run seed:local
+```
+
+The seed is idempotent and loads all checked-in character, curriculum, and
+sentence datasets.
+
+Migration files are append-only once they reach a shared environment. Never
+edit, delete, or rename one; add the next numbered migration for every fix.
+For structural changes, test both a fresh database and an upgrade from the
+previous schema with representative learner rows.
+
+CI compares pull requests with `main`, so it cannot detect a migration applied
+remotely before it was merged. Do not apply production migrations before
+merge. If an emergency requires it, record the exact filename and contents,
+and put any correction in another new file even while the pull request is open.
+
+For `0024_idempotent_session_summaries.sql`, merge first, then apply the
+migration before deploying the dependent Worker. Its XP trigger ignores legacy
+rows whose `client_session_id` is NULL, so the previous Worker's unkeyed credit
+path remains compatible during rollout. Only keyed summary requests are safe
+to replay.
+
+## D1 query diagnostics
+
+When Cloudflare D1 analytics reports an expensive query, identify the exact SQL
+and bindings, then inspect that statement with `EXPLAIN QUERY PLAN` in a local,
+throwaway database. The curriculum lookup's `cum` step should use the
+character-first covering index `idx_curriculum_unit_members_character`.
+Compare `meta.rows_read` and `meta.rows_written` from real D1 responses before
+and after the change under equivalent inputs. Test adapters return constant-zero
+metadata, and local SQLite plans show structure rather than billed production
+rows; neither is a production cost measurement.
+
+## Offline review times
+
+Queued reviews retain the instant the learner answered, so delayed sync keeps
+the original history day and schedules from that event. A late event older than
+the current FSRS state is applied to that current state without moving
+`last_review` backward; history still records the original answer time rather
+than rebuilding later events. Legacy queued reviews without an answer time use
+receipt time. The server rejects timestamps over five minutes in the future and
+clamps smaller clock skew to receipt time.
+
+
+## Optional profile PIN
+
+Each learner profile can use a four-digit PIN on unattended or shared screens.
+The signed session identifies the selected learner and keeps profile data
+separate. Without a PIN, anyone who can open the public hostname can select that
+profile and view or change its learning data. A four-digit PIN has only 10,000
+possibilities and is not strong Internet account security or protection for
+copied D1 contents, so Worker-side throttling applies independently to each profile.
+Activity extends a two-hour session window, while closing the browser clears
+the session.
+
+Native clients cannot use the `SameSite=Strict` cookie. They send
+`x-hanja-session-transport: bearer` to `POST /api/profiles/select`,
+`/api/pin/unlock`, or `/api/pin/recover` and receive the same signed token as
+`sessionToken` in the JSON body, then authenticate with
+`Authorization: Bearer <token>`. Bearer-authenticated responses return the
+renewed token in `x-hanja-session`. Any `Authorization` header is treated as a
+bearer attempt: an invalid token is rejected and never falls back to the cookie
+or to the lone PIN-less profile. A cookie session is never exchanged for a
+readable token, and changing a PIN rotates the secret that signs both.
+
+The Capacitor origins `capacitor://localhost` and `https://localhost` are the
+only cross-origin callers the API allows (no credentials mode). Requests from
+them are bearer-only: cookies are ignored, the lone PIN-less profile is never
+auto-selected, and sign-in always returns `sessionToken` in the body. Every
+other origin gets no CORS headers, and cross-site browser writes stay rejected.
+Audio needs no CORS because the app plays it through media elements.
+
+The admin profile has a one-time recovery code. It is shown once, when the admin
+first sets a PIN or, for an admin PIN set before recovery codes existed, after
+the next successful unlock. On the admin unlock screen, "PIN을 잊으셨나요?"
+accepts that code (with the same lockout as PIN attempts), clears the admin PIN
+and its code, and signs in; the admin can then set a new PIN, which issues a new
+code. Recovery codes exist only for the admin, and the admin cannot reset
+another profile's PIN.
+
+For a non-admin profile, or an admin whose code is lost, use an audited operator
+credential reset for only the affected profile, preserving its learner tables. Rotate rather than clear `pin_secret` so existing sessions
+are invalidated without making the profile unusable. The admin PIN must remain
+set whenever multiple profiles exist.
