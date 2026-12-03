@@ -1,7 +1,5 @@
 # Deploy
 
-## Deploy
-
 ```sh
 npx wrangler whoami
 npx wrangler d1 migrations apply hanja --remote
