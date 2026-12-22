@@ -15,6 +15,13 @@ async function browserRequest(page: Page, path: string, method: string, body?: {
   }, { requestPath: path, requestMethod: method, requestBody: body });
 }
 
+const npx = process.platform === "win32" ? "npx.cmd" : "npx";
+
+// These tests set a PIN; clear it so later specs see an unlocked, single-profile database.
+test.afterEach(() => {
+  execFileSync(npx, ["wrangler", "d1", "execute", "hanja", "--local", "--file", "e2e/reset.sql"], { cwd: process.cwd(), stdio: "pipe" });
+});
+
 test("device PIN gates direct API calls and unlocks by keyboard and mouse", async ({ page }) => {
   await page.route("**/api/pin/state", async (route) => route.fulfill({ status: 503, contentType: "application/json", body: JSON.stringify({ error: { code: "unavailable", message: "temporary" } }) }));
   await page.goto("/settings");
@@ -71,7 +78,6 @@ test("device PIN gates direct API calls and unlocks by keyboard and mouse", asyn
 });
 
 test("admin recovery is one-time and unavailable to non-admin profiles", async ({ page }) => {
-  const npx = process.platform === "win32" ? "npx.cmd" : "npx";
   execFileSync(npx, ["wrangler", "d1", "execute", "hanja", "--local", "--command", "UPDATE profile SET onboarded_at = 1 WHERE id = 1"], { cwd: process.cwd(), stdio: "pipe" });
   await page.goto("/settings");
   await page.getByRole("button", { name: "PIN 설정" }).click();

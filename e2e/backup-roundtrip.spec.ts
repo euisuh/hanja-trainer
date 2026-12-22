@@ -13,7 +13,10 @@ test("downloads guest progress and restores it from Settings after sign-in", asy
     "DELETE FROM review_states WHERE profile_id = 1; UPDATE profile SET onboarded_at = 1 WHERE id = 1;"], { stdio: "pipe" });
 
   expect((await page.request.post("/api/demo/session")).ok()).toBe(true);
-  const profile = await (await page.request.get("/api/profile")).json();
+  // The session cookie is Secure and Playwright's request context withholds it over http://127.0.0.1, so replay it.
+  const cookies = async () => (await page.context().cookies()).map(({ name, value }) => `${name}=${value}`).join("; ");
+  const get = async (url: string) => page.request.get(url, { headers: { cookie: await cookies() } });
+  const profile = await (await get("/api/profile")).json();
   expect(profile.isGuest).toBe(true);
   const answers = ["一", "二", "三"].map((characterKey, cardIndex) => ({
     sessionId: "backup-roundtrip", cardIndex, characterKey, track: "kr",
@@ -21,16 +24,16 @@ test("downloads guest progress and restores it from Settings after sign-in", asy
     answeredAt: new Date(Date.now() - 48 * 60 * 60 * 1000).toISOString(),
   }));
   expect((await page.request.post("/api/reviews/batch", {
-    data: answers, headers: { "x-hanja-profile-id": String(profile.id) },
+    data: answers, headers: { cookie: await cookies(), "x-hanja-profile-id": String(profile.id) },
   })).ok()).toBe(true);
 
   const due = async (): Promise<DueReviewsResponse> => {
-    const response = await page.request.get("/api/reviews/due?tracks=kr");
+    const response = await get("/api/reviews/due?tracks=kr");
     expect(response.ok()).toBe(true);
     return response.json();
   };
   const answered = async () => {
-    const response = await page.request.get("/api/stats");
+    const response = await get("/api/stats");
     expect(response.ok()).toBe(true);
     const stats: StatsResponse = await response.json();
     return stats.answered;
