@@ -22,6 +22,14 @@ const share = vi.hoisted(() => vi.fn());
 vi.mock("@capacitor/filesystem", () => ({ Filesystem: { writeFile }, Directory: { Cache: "CACHE" }, Encoding: { UTF8: "utf8" } }));
 vi.mock("@capacitor/share", () => ({ Share: { share } }));
 
+it("treats native share cancellation as returning from the sheet", async () => {
+  native.platform = "android";
+  writeFile.mockResolvedValueOnce({ uri: "file:///cache/hanja-progress.json" });
+  share.mockRejectedValueOnce(new Error("Share canceled"));
+  const { shareBackup } = await import("./shareBackup");
+  await expect(shareBackup("{}")).resolves.toBeUndefined();
+});
+
 it.each(["android", "ios"])("shares a UTF-8 cache file on %s", async (platform) => {
   native.platform = platform;
   writeFile.mockResolvedValueOnce({ uri: "file:///cache/hanja-progress.json" });

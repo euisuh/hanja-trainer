@@ -26,7 +26,10 @@ export class ReviewTargetNotFound extends Error {}
 export function parseReviewRequest(value: unknown, now = new Date()): SubmitReviewRequest | null {
   const body = parseReviewPayload(value);
   if (!body) return null;
-  if (body.answeredAt !== undefined && Date.parse(body.answeredAt) > now.getTime() + MAX_FUTURE_ANSWER_MS) return null;
+  if (body.answeredAt !== undefined) {
+    const answeredAt = Date.parse(body.answeredAt);
+    if (answeredAt < 0 || answeredAt > now.getTime() + MAX_FUTURE_ANSWER_MS) return null;
+  }
   return body;
 }
 

@@ -28,12 +28,15 @@ test("exports a multilingual dataset with resolvable references and source attri
 test("generates separate Anki decks and Pleco flashcards with source licenses", async () => {
   const { flashcardFiles } = await import("./export-flashcards.ts");
   const files = flashcardFiles(exportCjk());
-  for (const track of ["kr", "jp", "cn"]) {
+  const fronts: string[] = [];
+  for (const [track, label] of [["kr", "Korean"], ["jp", "Japanese"], ["cn", "Mandarin"]]) {
     const rows = files.get(`cjk-v1-anki-${track}.txt`)?.trimEnd().split("\n") ?? [];
     assert.ok(rows.length > 100);
-    assert.ok(rows.some((row) => row.startsWith("一\t")));
+    assert.ok(rows.some((row) => row.startsWith(`一 (${label})\t`)));
+    fronts.push(...rows.slice(5).map((row) => row.split("\t")[0]));
     assert.ok(rows.slice(5).every((row) => row.split("\t").length === 2));
   }
+  assert.equal(new Set(fronts).size, fronts.length);
   const pleco = files.get("cjk-v1-pleco.tsv")?.trimEnd().split("\n") ?? [];
   assert.ok(pleco.some((row) => row.startsWith("一\t")));
   assert.ok(pleco.every((row) => row.split("\t").length === 3));

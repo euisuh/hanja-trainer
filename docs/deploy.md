@@ -94,12 +94,17 @@ database ID in your local config. Wrangler keys local state by D1 ID.
 
 ## Tagged releases
 
-After the production smoke check passes, date the matching changelog entry and
-tag that commit with the version in `package.json` and `package-lock.json`.
-The release workflow packages the signed Android APK, CJK JSON dataset, Anki
-and Pleco text files, and source attribution.
+Date the matching changelog entry on the reviewed main commit and tag it with
+the version in both package manifests. The tag runs CI, applies migrations,
+deploys the Worker, and smoke-tests production before publication. Configure
+the `production` GitHub environment with `CLOUDFLARE_ACCOUNT_ID` as a variable
+and `CLOUDFLARE_API_TOKEN` as a secret with Worker deployment and D1 migration
+permissions. Restrict the environment to reviewed release tags. Seed required
+curriculum data before tagging when it changes.
 
-Store the existing Android signing configuration in the `android-release`
+The release includes versioned dataset and flashcard downloads with source
+attribution. To include an APK, set the repository variable `ANDROID_SIGNING`
+to `true` and configure signing in the `android-release`
 GitHub environment using the
 `ANDROID_RELEASE_KEYSTORE_BASE64`, `ANDROID_RELEASE_STORE_PASSWORD`,
 `ANDROID_RELEASE_KEY_ALIAS`, and `ANDROID_RELEASE_KEY_PASSWORD` secrets.

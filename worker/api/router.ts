@@ -16,7 +16,7 @@ import { createProfile, deleteProfile, ProfileError, renameProfile } from "./pro
 import { getConversationProgress, getConversationSession, getConversationUnit, getConversationUnits, getDueConversationChunks, parseConversationCheckin, saveConversationCheckin } from "./conversation";
 import { getConversationStats } from "./conversationStats";
 import { consumeDemoWrite, createDemoSession, touchGuest } from "./demo";
-import { characterCompounds, searchReadings } from "./dictionary";
+import { characterCompounds, charactersAtLevel, normalizeReading, searchReadings } from "./dictionary";
 import { getCharacter } from "../db/characters";
 import { ScheduleConflict } from "../db/scheduleConflict";
 import type { PublicProfile } from "../../shared/api";
@@ -356,6 +356,21 @@ export async function routeApiRequest(request: Request, env: Env, now = Date.now
   return withCors(await handleApiRequest(request, env, now, true, ctx), origin);
 }
 
+async function cacheDictionaryResponse(url: string, ctx: Pick<ExecutionContext, "waitUntil"> | undefined, load: () => Promise<Response>) {
+  // SAFETY: Workers adds the default edge cache to CacheStorage. Node tests omit it.
+  const edge = (globalThis.caches as (CacheStorage & { default?: Cache }) | undefined)?.default;
+  const key = new Request(url);
+  const cached = await edge?.match(key);
+  if (cached) return cached;
+  const response = await load();
+  if (edge && response.ok) {
+    const write = edge.put(key, response.clone());
+    if (ctx) ctx.waitUntil(write);
+    else await write;
+  }
+  return response;
+}
+
 async function handleApiRequest(request: Request, env: ApiEnv, now: number, native: boolean, ctx?: Pick<ExecutionContext, "waitUntil">): Promise<Response> {
   try {
     const url = new URL(request.url);
@@ -365,11 +380,25 @@ async function handleApiRequest(request: Request, env: ApiEnv, now: number, nati
     const { pathname } = url;
     const headers = { "access-control-allow-origin": "*", "cache-control": "public, max-age=300" };
     if (request.method === "GET" && pathname === "/api/v1/search") {
-      const reading = url.searchParams.get("reading")?.trim().normalize("NFC");
-      if (!reading || reading.length > 80 || reading.includes("・")) {
+      const raw = url.searchParams.get("reading")?.trim() ?? "";
+      const reading = normalizeReading(raw);
+      if (!reading || raw.length > 80 || reading.length > 80 || reading.includes("・")) {
         return Response.json({ error: "invalid_reading" }, { status: 400, headers: { "access-control-allow-origin": "*" } });
       }
-      return Response.json({ characters: await searchReadings(env.DB, reading) }, { headers });
+      const query = new URLSearchParams({ reading });
+      return cacheDictionaryResponse(`${url.origin}${pathname}?${query}`, ctx,
+        async () => Response.json({ characters: await searchReadings(env.DB, reading) }, { headers }));
+    }
+    if (request.method === "GET" && pathname === "/api/v1/characters") {
+      const track = parseTrack(url.searchParams.get("track"));
+      const level = url.searchParams.get("level")?.trim() ?? "";
+      const after = url.searchParams.get("after") ?? "";
+      if (!track || !level || level.length > 24 || after.length > 16) {
+        return Response.json({ error: "invalid_character_filter" }, { status: 400, headers });
+      }
+      const query = new URLSearchParams({ track, level, after });
+      return cacheDictionaryResponse(`${url.origin}${pathname}?${query}`, ctx,
+        async () => Response.json(await charactersAtLevel(env.DB, track, level, after), { headers }));
     }
     if (request.method === "GET" && pathname.startsWith("/api/v1/characters/")) {
       const compounds = pathname.endsWith("/compounds");
@@ -381,30 +410,20 @@ async function handleApiRequest(request: Request, env: ApiEnv, now: number, nati
         return Response.json({ error: "invalid_character_key" }, { status: 400, headers });
       }
       if (!key || key.includes("/")) return Response.json({ error: "invalid_character_key" }, { status: 400, headers });
-      if (compounds) return Response.json({ compounds: await characterCompounds(env.DB, key) }, { headers });
-      // Worker responses are not edge-cached by cache-control alone; look up explicitly.
-      // SAFETY: `default` exists on the Workers CacheStorage but not in lib.dom; absent under Node tests.
-      const edge = (globalThis.caches as (CacheStorage & { default?: Cache }) | undefined)?.default;
-      const cacheKey = new Request(url.origin + pathname);
-      const cached = await edge?.match(cacheKey);
-      if (cached) return cached;
-      const character = await getCharacter(env.DB, key);
-      if (!character) return Response.json({ error: "character_not_found" }, { status: 404, headers });
-      const response = Response.json({
-        key: character.key,
-        variants: character.variants,
-        meaningEn: character.meaningEn,
-        meaningKo: character.meaningKo,
-        strokeCount: character.strokeCount,
-        tracks: character.tracks,
-        sentences: character.sentences,
-      }, { headers });
-      if (edge) {
-        const write = edge.put(cacheKey, response.clone());
-        if (ctx) ctx.waitUntil(write);
-        else await write;
-      }
-      return response;
+      return cacheDictionaryResponse(url.origin + pathname, ctx, async () => {
+        if (compounds) return Response.json({ compounds: await characterCompounds(env.DB, key) }, { headers });
+        const character = await getCharacter(env.DB, key);
+        if (!character) return Response.json({ error: "character_not_found" }, { status: 404, headers });
+        return Response.json({
+          key: character.key,
+          variants: character.variants,
+          meaningEn: character.meaningEn,
+          meaningKo: character.meaningKo,
+          strokeCount: character.strokeCount,
+          tracks: character.tracks,
+          sentences: character.sentences,
+        }, { headers });
+      });
     }
     const credentials: SessionCredentials = native
       ? { cookie: null, authorization: request.headers.get("authorization") ?? "" }

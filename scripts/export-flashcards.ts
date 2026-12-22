@@ -26,7 +26,7 @@ export function flashcardFiles(data: ReturnType<typeof exportCjk>) {
         : entry.track === "cn" ? entry.pinyin : entry.reading;
       if (!reading) continue;
       const meaning = clean(character.meaningEn || character.meaningKo);
-      rows.push([entry.glyph, [reading, meaning].filter(Boolean).join(" — ")].map(clean).join("\t"));
+      rows.push([`${entry.glyph} (${deckNames[track]})`, [reading, meaning].filter(Boolean).join(" — ")].map(clean).join("\t"));
       if (entry.track === "cn" && meaning) chinese.push([entry.glyph, clean(reading), meaning].join("\t"));
     }
     files.set(`cjk-v1-anki-${track}.txt`, rows.join("\n") + "\n");

@@ -7,7 +7,7 @@ import { emitSeedSql, parseSeed } from "../../scripts/seed";
 import { createSessionToken, randomSecret } from "../auth/pin";
 import { ScheduleConflict } from "../db/scheduleConflict";
 import { applyMigrations } from "../test/schema";
-import { exportLearningData } from "./export";
+import { exportLearningData, MAX_IMPORT_BYTES } from "./export";
 import { getStats } from "./stats";
 import { createSession } from "./sessions";
 import { parseReviewRequest, submitReview, submitReviewBatch } from "./reviews";
@@ -172,6 +172,83 @@ describe("review and session API", () => {
     expect(await (await get("characters/一/compounds")).json()).toMatchObject({
       compounds: [{ track: "jp", glyph: "一一", sourceUrl: "https://example.test/source" }],
     });
+  });
+
+  it.each([
+    ["교", "敎"],
+    ["ba", "八"],
+    ["ba4", "八"],
+    ["bā", "八"],
+    ["ビ", "日"],
+  ])("normalizes public reading %s", async (reading, key) => {
+    const { sqlite, env } = setup(); databases.push(sqlite);
+    sqlite.exec(`
+      UPDATE character_tracks SET kr_reading = '가르칠 교' WHERE track = 'kr'
+        AND character_id = (SELECT id FROM characters WHERE key = '敎');
+      UPDATE character_tracks SET jp_kun = 'ひ・-び・-か' WHERE track = 'jp'
+        AND character_id = (SELECT id FROM characters WHERE key = '日');
+    `);
+    const response = await routeApiRequest(new Request(`https://test/api/v1/search?reading=${encodeURIComponent(reading)}`), env);
+    expect(await response.json()).toMatchObject({ characters: expect.arrayContaining([expect.objectContaining({ key })]) });
+  });
+
+  it("reuses edge cache entries for equivalent readings", async () => {
+    const { sqlite, env, budget } = setup(); databases.push(sqlite);
+    const entries = new Map<string, Response>();
+    const edge = {
+      match: async (key: Request) => entries.get(key.url)?.clone(),
+      put: async (key: Request, response: Response) => { entries.set(key.url, response); },
+    };
+    vi.stubGlobal("caches", { default: edge });
+    try {
+      const get = (reading: string) => routeApiRequest(new Request(`https://test/api/v1/search?reading=${reading}`), env);
+      const first = await (await get("ba1")).json();
+      const calls = budget.bindingCalls;
+      expect(await (await get("bā")).json()).toEqual(first);
+      expect(budget.bindingCalls).toBe(calls);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("lists public characters by track and level with an exclusive cursor", async () => {
+    const { sqlite, env } = setup(); databases.push(sqlite);
+    const get = (query: string) => routeApiRequest(new Request(`https://test/api/v1/characters?${query}`), env);
+    const response = await get("track=jp&level=N5");
+    expect(response.headers.get("access-control-allow-origin")).toBe("*");
+    expect(await response.json()).toMatchObject({
+      characters: expect.arrayContaining([expect.objectContaining({ key: "一", glyph: "一" })]),
+    });
+    const after = await (await get("track=jp&level=N5&after=一")).json<{ characters: { key: string }[] }>();
+    expect(after.characters.every(({ key }) => key > "一")).toBe(true);
+    expect(await (await get("track=jp&level=missing")).json()).toEqual({ characters: [], nextAfter: null });
+    expect((await get("track=no&level=N5")).status).toBe(400);
+  });
+
+  it("refuses a backup just above the same UTF-8 limit used by restore", async () => {
+    const { sqlite, env } = setup(); databases.push(sqlite);
+    const insert = sqlite.prepare(`
+      INSERT INTO review_log (profile_id, character_id, track, rating, answered_at, correct,
+        elapsed_ms, scheduled_days_before, scheduled_days_after, mode, session_id)
+      SELECT 1, c.id, 'kr', 3, 1800000000000, 1, 1000, 0, 1, 'review', ?
+      FROM characters c WHERE c.key = '金'
+    `);
+    const session = "학습".repeat(75);
+    insert.run(session);
+    const first = await (await exportLearningData(env.DB, 1)).json<{ reviews: object[] }>();
+    const rowBytes = Buffer.byteLength(JSON.stringify(first.reviews[0])) + 1;
+    const envelopeBytes = Buffer.byteLength(JSON.stringify(first)) - rowBytes;
+    const count = Math.floor((MAX_IMPORT_BYTES - envelopeBytes) / rowBytes);
+    sqlite.exec("BEGIN");
+    for (let index = 1; index < count; index++) insert.run(session);
+    sqlite.exec("COMMIT");
+    const get = () => routeApiRequest(new Request("https://test/api/export"), env);
+    expect((await get()).status).toBe(200);
+    insert.run(session);
+    const response = await get();
+    expect(response.status).toBe(413);
+    expect(response.headers.get("content-disposition")).toBeNull();
+    expect(await response.json()).toMatchObject({ error: { code: "backup_too_large" } });
   });
 
   it("reads all backup sections within one database batch", async () => {
@@ -398,6 +475,7 @@ describe("review and session API", () => {
     expect(parseReviewRequest({ ...base, answeredAt: "2020-01-01T00:00:00.000Z" }, receivedAt)).not.toBeNull();
     expect(parseReviewRequest({ ...base, answeredAt: "2026-09-08T21:00:00+09:00" }, receivedAt)).not.toBeNull();
     expect(parseReviewRequest({ ...base, answeredAt: "not-a-date" }, receivedAt)).toBeNull();
+    expect(parseReviewRequest({ ...base, answeredAt: "1969-12-31T23:59:59.999Z" }, receivedAt)).toBeNull();
     expect(parseReviewRequest({ ...base, answeredAt: "2026-09-08" }, receivedAt)).toBeNull();
     expect(parseReviewRequest({ ...base, answeredAt: "2026-02-30T00:00:00.000Z" }, receivedAt)).toBeNull();
     expect(parseReviewRequest({ ...base, answeredAt: new Date(receivedAt.getTime() + 5 * 60_000 + 1).toISOString() }, receivedAt)).toBeNull();

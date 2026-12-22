@@ -29,6 +29,10 @@ jobs:
         with:
           node-version: 22
           package-manager-cache: false
+      - if: github.ref_type == 'tag'
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: test "$RELEASE_TAG" = "v$(node -p 'require("./package.json").version')"
       - if: github.event_name == 'pull_request'
         env:
           MIGRATION_BASE_SHA: ${{ github.event.pull_request.base.sha }}

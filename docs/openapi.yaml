@@ -5,8 +5,54 @@ info:
   description: >
     Public curriculum dictionary. The bulk snapshot is served at
     /datasets/cjk-v1.json and includes compounds and collection-wide source notices.
-    Data retains the licenses listed in data/SOURCES.md.
+    Data retains the licenses listed in data/SOURCES.md. The API version is
+    independent of the application release.
+servers:
+  - url: https://hanja.uiseoya.com
+  - url: http://localhost:8787
+    description: Local development
 paths:
+  /api/v1/characters:
+    get:
+      summary: List characters for a curriculum level
+      operationId: listCharactersAtLevel
+      parameters:
+        - name: track
+          in: query
+          required: true
+          schema: { enum: [kr, jp, cn] }
+        - name: level
+          in: query
+          required: true
+          description: Exact Korean grade, Japanese JLPT level, or Mandarin HSK level.
+          schema: { type: string, minLength: 1, maxLength: 24 }
+          example: N3
+        - name: after
+          in: query
+          description: Exclusive canonical-key cursor from nextAfter.
+          schema: { type: string, maxLength: 16 }
+      responses:
+        '200':
+          description: Up to 100 characters ordered by canonical key.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [characters, nextAfter]
+                properties:
+                  characters:
+                    type: array
+                    items:
+                      type: object
+                      required: [key, glyph, meaningEn]
+                      properties:
+                        key: { type: string }
+                        glyph: { type: string }
+                        meaningEn: { type: string }
+                  nextAfter:
+                    type: [string, 'null']
+        '400':
+          description: Invalid or missing filter
   /api/v1/characters/{key}:
     get:
       summary: Look up a canonical character key
@@ -88,7 +134,10 @@ paths:
         - name: reading
           in: query
           required: true
-          description: Exact stored Korean or Mandarin reading, or one Japanese reading in kana.
+          description: >
+            Korean full reading or final sound, Mandarin pinyin with optional tone
+            marks or numbers (all tones match), or either Japanese kana script
+            with optional boundary markers.
           schema:
             type: string
             minLength: 1

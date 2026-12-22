@@ -2,6 +2,7 @@
   "name": "hanja-trainer",
   "version": "0.2.0",
   "private": true,
+  "homepage": "https://hanja.uiseoya.com",
   "type": "module",
   "scripts": {
     "predev": "npm run build",

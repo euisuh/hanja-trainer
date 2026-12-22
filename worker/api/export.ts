@@ -60,8 +60,11 @@ export async function exportLearningData(db: D1Database, profileId: number): Pro
     db.prepare(`SELECT ${profileFields} FROM profile WHERE id = ?1`).bind(profileId),
     ...sections.map((section) => {
       const columns = [...section.fields.split(" "), ...exportColumns(section)];
+      // Each JSON field needs at least a quoted key, colon, value and separator.
+      const minimumRowBytes = 1 + [...section.fields.split(" "), ...portableKeys(section)]
+        .reduce((bytes, key) => bytes + key.length + 5, 0);
       return db.prepare(`SELECT ${columns.join(", ")} FROM ${section.table} src
-        WHERE profile_id = ?1 ORDER BY rowid`).bind(profileId);
+        WHERE profile_id = ?1 ORDER BY rowid LIMIT ?2`).bind(profileId, Math.floor(MAX_IMPORT_BYTES / minimumRowBytes) + 1);
     }),
   ]);
   const backup = {
@@ -69,7 +72,14 @@ export async function exportLearningData(db: D1Database, profileId: number): Pro
     profile: profile.results[0] ?? null,
     ...Object.fromEntries(sections.map((section, index) => [section.name, snapshot[index].results])),
   };
-  return Response.json(backup, { headers: {
+  const json = new TextEncoder().encode(JSON.stringify(backup));
+  if (json.byteLength > MAX_IMPORT_BYTES) {
+    return Response.json({ error: { code: "backup_too_large", message: "Backup exceeds the 12 MiB restore limit" } }, {
+      status: 413, headers: { "cache-control": "private, no-store" },
+    });
+  }
+  return new Response(json, { headers: {
+    "content-type": "application/json",
     "cache-control": "private, no-store",
     "content-disposition": 'attachment; filename="hanja-progress.json"',
   } });

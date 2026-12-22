@@ -13,15 +13,16 @@ public read-only dictionary API. Use 1–4 to answer, Enter to advance, and Esc 
 AI-generated.
 
 The [hosted app](https://hanja.uiseoya.com) is on 0.1.0. Guest practice,
-the public API, and the embed ship with 0.2.0. The new landing page has an
+the public API, and the embed are available in local builds of the upcoming 0.2.0 release. The new landing page has an
 English option and entry pages at `/hanja`, `/kanji`, and `/hanzi`. Practice
 screens use Korean.
 
 ## Downloads
 
 The [latest GitHub release](https://github.com/euisuh/hanja-trainer/releases/latest)
-lists its available downloads. Starting with 0.2.0, releases include the Android
-APK, CJK JSON dataset, and Anki and Pleco flashcard decks.
+lists its available downloads. Starting with the upcoming 0.2.0 release, downloads include the CJK JSON dataset,
+an npm-installable dataset archive, and Anki and Pleco decks. A signed Android
+APK is included when release signing is enabled.
 
 ## How it works
 
@@ -102,7 +103,7 @@ stubbed so the shadowing panel can be captured headlessly.
   is a text diff, not a pronunciation or pitch-accent score.
 - Guest accounts are per-visitor sandboxes: a fresh profile per browser, kept
   7 days. Guests can export progress and restore it from a regular profile.
-  Progress backups use compact JSON and support imports up to 12 MiB.
+  Progress backups use compact JSON. Exports and imports use the same 12 MiB limit.
 - The mobile wrappers build in CI but are not published to any store.
 - Open items are tracked in [GitHub issues](https://github.com/euisuh/hanja-trainer/issues).
 
@@ -142,15 +143,26 @@ and row attribution in [data/SOURCES.md](data/SOURCES.md).
 curl http://localhost:8787/api/v1/characters/%E5%AD%B8
 ```
 
-Use `/api/v1/search?reading=がく` to find canonical keys by reading and
+Use `/api/v1/search?reading=がく` to find canonical keys by reading.
+Korean search accepts the final Hanja sound (e.g. `교`). Japanese search accepts
+either kana script and ignores reading markers. Mandarin search accepts tone
+marks, tone numbers, or bare pinyin and matches across tones.
+Use `/api/v1/characters?track=jp&level=N3` to list the first 100 entries for a
+JLPT level, then pass `nextAfter` as `after` to fetch the next page. Use
 `/api/v1/characters/學/compounds` to retrieve compounds with their source links.
+
+Each GitHub release includes a versioned `hanja-trainer-cjk-dataset-<version>.tgz`.
+Install a downloaded archive with `npm install ./hanja-trainer-cjk-dataset-<version>.tgz`
+and import the snapshot from `@hanja-trainer/cjk-dataset/cjk-v1.json`.
+The archive includes source attribution and the release changelog.
 
 The [OpenAPI definition](docs/openapi.yaml) is served at `/api/v1/openapi.yaml`.
 On a blog or dictionary page, load the module from a deployment that includes
-this release and pass it a canonical character key.
+this release and pass it a canonical character key. The public API and embed
+module allow cross-origin requests. The hosted snippet will work after deployment.
 
 ```html
-<script type="module" src="/embed/hanja-card.js"></script>
+<script type="module" src="https://hanja.uiseoya.com/embed/hanja-card.js"></script>
 <hanja-card key="學"></hanja-card>
 ```
 
@@ -158,7 +170,9 @@ this release and pass it a canonical character key.
 
 Generate the release files with `npm run export:flashcards`. In Anki, use
 **File → Import** with the `cjk-v1-anki-*.txt` file for each track you want.
-Each deck prompts with a character and shows its reading and gloss.
+Each deck prompts with a track-qualified character and shows its reading and gloss.
+If you imported an older unqualified deck, remove it before importing the new cards
+to avoid keeping both versions.
 In Pleco, import `cjk-v1-pleco.tsv` as a UTF-8 text flashcard file.
 Keep `CJK-SOURCES.md` with the files when sharing them.
 [Anki text import](https://docs.ankiweb.net/manual/importing/text-files) ·

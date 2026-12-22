@@ -6,7 +6,11 @@ export async function shareBackup(json: string) {
   const path = "hanja-progress.json";
   if (Capacitor.isNativePlatform()) {
     const { uri } = await Filesystem.writeFile({ path, data: json, directory: Directory.Cache, encoding: Encoding.UTF8 });
-    await Share.share({ files: [uri] });
+    try {
+      await Share.share({ files: [uri] });
+    } catch (error) {
+      if (!(error instanceof Error && /cancel/iu.test(error.message))) throw error;
+    }
     return;
   }
 
