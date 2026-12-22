@@ -65,6 +65,15 @@ describe("cross-site API writes", () => {
   const databases: DatabaseSync[] = [];
   afterEach(() => { for (const database of databases.splice(0)) database.close(); });
 
+  it("rejects oversized credential bodies without a declared length", async () => {
+    const fixture = setup(); databases.push(fixture.sqlite);
+    const request = jsonRequest("/api/pin/unlock", "POST", { profileId: 1, pin: "1".repeat(4_096) });
+    expect(request.headers.has("content-length")).toBe(false);
+    const response = await routeApiRequest(request, fixture.env);
+    expect(response.status).toBe(413);
+    expect(await response.json()).toMatchObject({ error: { code: "body_too_large" } });
+  });
+
   it("rejects cross-site browser writes", async () => {
     const fixture = setup(); databases.push(fixture.sqlite);
     for (const path of ["/api/reviews", "/api/reviews/batch"]) {

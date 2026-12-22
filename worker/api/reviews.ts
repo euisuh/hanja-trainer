@@ -1,8 +1,9 @@
 import { gradeFromReview, initialState, schedule } from "../../shared/fsrs";
 import type { DueReviewsResponse, SubmitReviewRequest, SubmitReviewResponse } from "../../shared/api";
-import { parseReviewRequest as parseReviewShape } from "../../shared/review";
+import { parseReviewRequest as parseReviewPayload } from "../../shared/review";
 import { TRACKS, type Track } from "../../shared/types";
 import { getState, prepareAppendLog, prepareUpsertState } from "../db/reviews";
+import { isScheduleConflict, SCHEDULE_ATTEMPTS, ScheduleConflict } from "../db/scheduleConflict";
 
 const DAY_MS = 86_400_000;
 const MAX_FUTURE_ANSWER_MS = 5 * 60_000;
@@ -21,25 +22,31 @@ type DueRow = {
 
 export class ReviewTargetNotFound extends Error {}
 
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- Public review payload is validated by the shared parser.
 export function parseReviewRequest(value: unknown, now = new Date()): SubmitReviewRequest | null {
-  const body = parseReviewShape(value);
+  const body = parseReviewPayload(value);
   if (!body) return null;
-  if (body.answeredAt !== undefined && Date.parse(body.answeredAt) > now.getTime() + MAX_FUTURE_ANSWER_MS) return null;
-  return body as SubmitReviewRequest;
+  if (body.answeredAt !== undefined) {
+    const answeredAt = Date.parse(body.answeredAt);
+    if (answeredAt < 0 || answeredAt > now.getTime() + MAX_FUTURE_ANSWER_MS) return null;
+  }
+  return body;
 }
 
 export function parseDueRequest(search: URLSearchParams): { tracks: Track[]; limit: number } | null {
   const tracks = [...new Set((search.get("tracks") ?? "").split(",").filter(Boolean))];
   const rawLimit = search.get("limit");
   const limit = rawLimit === null ? 50 : Number(rawLimit);
-  if (tracks.length === 0 || !tracks.every((track) => TRACKS.includes(track as Track))) return null;
+  const validTracks = tracks.filter((track): track is Track => TRACKS.some((known) => known === track));
+  if (validTracks.length === 0 || validTracks.length !== tracks.length) return null;
   if (!Number.isInteger(limit) || limit < 1 || limit > 100) return null;
-  return { tracks: tracks as Track[], limit };
+  return { tracks: validTracks, limit };
 }
 
 async function existingSubmission(db: D1Database, profileId: number, input: Pick<SubmitReviewRequest, "sessionId" | "cardIndex">): Promise<SubmitReviewResponse | null> {
   const row = await db.prepare("SELECT response_json FROM review_submissions WHERE profile_id = ?1 AND session_id = ?2 AND card_index = ?3")
     .bind(profileId, input.sessionId, input.cardIndex).first<SubmissionRow>();
+  // SAFETY: Only the review writer stores serialized SubmitReviewResponse values here.
   return row ? JSON.parse(row.response_json) as SubmitReviewResponse : null;
 }
 
@@ -82,20 +89,27 @@ export async function submitReview(db: D1Database, profileId: number, input: Sub
   }
 
   const grade = gradeFromReview(input.correct, input.skipped, input.elapsedMs);
-  const scheduled = await Promise.all(characters.map(async (character) => {
-    const state = input.mode === "placement" ? initialState(eventTime) : await getState(db, profileId, character.id, input.track) ?? initialState(eventTime);
-    const scheduleTime = new Date(Math.max(eventTime.getTime(), state.lastReview?.getTime() ?? eventTime.getTime()));
-    return schedule(state, grade, scheduleTime);
-  }));
-  const primary = scheduled[0];
-  const response = input.mode === "placement"
-    ? responseFor(now, 0, 0, 0)
-    : responseFor(primary.next.due, primary.next.scheduledDays, primary.next.stability, primary.next.difficulty);
-  const statements = [
-    ...characters.flatMap((character, index) => [
-      ...(input.mode === "placement" ? [] : [prepareUpsertState(db, profileId, character.id, input.track, scheduled[index].next)]),
-      prepareAppendLog(db, profileId, {
-        ...scheduled[index].log,
+  for (let tries = 0; tries < SCHEDULE_ATTEMPTS; tries += 1) {
+    const scheduled = await Promise.all(characters.map(async (character) => {
+      const current = input.mode === "placement" ? null : await getState(db, profileId, character.id, input.track);
+      const state = current ?? initialState(eventTime);
+      const scheduleTime = new Date(Math.max(eventTime.getTime(), state.lastReview?.getTime() ?? eventTime.getTime()));
+      const expectedReps = current?.reps ?? -1;
+      try {
+        return { ...schedule(state, grade, scheduleTime), expectedReps };
+      } catch (error) {
+        if (!(error instanceof Error) || !error.message.startsWith("Invalid memory state")) throw error;
+        return { ...schedule(initialState(eventTime), grade, eventTime), expectedReps };
+      }
+    }));
+    const primary = scheduled[0];
+    const response = input.mode === "placement"
+      ? responseFor(now, 0, 0, 0)
+      : responseFor(primary.next.due, primary.next.scheduledDays, primary.next.stability, primary.next.difficulty);
+    const statements = characters.flatMap((character, index) => {
+      const { next, log, expectedReps } = scheduled[index];
+      const append = prepareAppendLog(db, profileId, {
+        ...log,
         answeredAt: eventTime,
         characterId: character.id,
         track: input.track,
@@ -105,19 +119,23 @@ export async function submitReview(db: D1Database, profileId: number, input: Sub
         mode: input.mode,
         sessionId: input.sessionId,
         cardIndex: input.cardIndex,
-      }),
-    ]),
-    db.prepare("INSERT INTO review_submissions (profile_id, session_id, card_index, response_json) VALUES (?1, ?2, ?3, ?4)")
-      .bind(profileId, input.sessionId, input.cardIndex, JSON.stringify(response)),
-  ];
-  try {
-    await db.batch(statements);
-  } catch (error) {
-    const duplicate = await existingSubmission(db, profileId, input);
-    if (duplicate) return duplicate;
-    throw error;
+      });
+      if (input.mode === "placement") return [append];
+      return [prepareUpsertState(db, profileId, character.id, input.track, next, expectedReps), append];
+    });
+    statements.push(db.prepare("INSERT INTO review_submissions (profile_id, session_id, card_index, response_json) VALUES (?1, ?2, ?3, ?4)")
+      .bind(profileId, input.sessionId, input.cardIndex, JSON.stringify(response)));
+    try {
+      await db.batch(statements);
+    } catch (error) {
+      const duplicate = await existingSubmission(db, profileId, input);
+      if (duplicate) return duplicate;
+      if (isScheduleConflict(error)) continue;
+      throw error;
+    }
+    return response;
   }
-  return response;
+  throw new ScheduleConflict();
 }
 
 export async function submitReviewBatch(db: D1Database, profileId: number, inputs: SubmitReviewRequest[], now = new Date()): Promise<SubmitReviewResponse[]> {
@@ -144,8 +162,10 @@ export async function getDueReviews(db: D1Database, profileId: number, tracks: T
       LIMIT ?${tracks.length + 3}
     `).bind(profileId, ...tracks, now.getTime(), limit),
   ]);
-  const total = Number((countResult.results[0] as unknown as { total: number } | undefined)?.total ?? 0);
-  const cards = (cardsResult.results as unknown as DueRow[]).map((row) => ({
+  // SAFETY: The first query projects only the total count.
+  const total = Number((countResult.results[0] as Pick<DueRow, "total"> | undefined)?.total ?? 0);
+  // SAFETY: The second query projects DueRow columns.
+  const cards = (cardsResult.results as DueRow[]).map((row) => ({
     characterKey: row.key,
     track: row.track,
     glyph: row.glyph,

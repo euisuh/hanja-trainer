@@ -1,20 +1,55 @@
+/* oxlint-disable anti-slop/no-module-mocking -- Exercise the real adapters against mocked Capacitor plugin boundaries. */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const native = vi.hoisted(() => ({ platform: "web", values: new Map<string, string>() }));
 const preferences = vi.hoisted(() => ({ get: vi.fn(), set: vi.fn(), remove: vi.fn() }));
 const haptics = vi.hoisted(() => ({ impact: vi.fn(async () => undefined), notification: vi.fn(async () => undefined) }));
-const app = vi.hoisted(() => ({ listeners: new Map<string, (event: unknown) => void>(), removed: [] as string[] }));
+const app = vi.hoisted(() => ({ listeners: new Map<string, (event: { isActive: boolean }) => void>(), removed: new Array<string>() }));
 vi.mock("@capacitor/core", () => ({ Capacitor: { isNativePlatform: () => native.platform !== "web", getPlatform: () => native.platform } }));
 vi.mock("@capacitor/preferences", () => ({ Preferences: preferences }));
 vi.mock("@capacitor/haptics", () => ({ Haptics: haptics, ImpactStyle: { Light: "LIGHT", Medium: "MEDIUM" }, NotificationType: { Error: "ERROR" } }));
 vi.mock("@capacitor/app", () => ({
   App: {
-    addListener: vi.fn(async (name: string, listener: (event: unknown) => void) => {
+    addListener: vi.fn(async (name: string, listener: (event: { isActive: boolean }) => void) => {
       app.listeners.set(name, listener);
       return { remove: async () => { app.removed.push(name); } };
     }),
   },
 }));
+
+const writeFile = vi.hoisted(() => vi.fn());
+const share = vi.hoisted(() => vi.fn());
+const rmdir = vi.hoisted(() => vi.fn());
+vi.mock("@capacitor/filesystem", () => ({ Filesystem: { writeFile, rmdir }, Directory: { Cache: "CACHE" }, Encoding: { UTF8: "utf8" } }));
+vi.mock("@capacitor/share", () => ({ Share: { share } }));
+
+it("treats native share cancellation as returning from the sheet", async () => {
+  native.platform = "android";
+  writeFile.mockResolvedValueOnce({ uri: "file:///cache/hanja-progress.json" });
+  share.mockRejectedValueOnce(new Error("Share canceled"));
+  const { shareBackup } = await import("./shareBackup");
+  await expect(shareBackup("{}")).resolves.toBeUndefined();
+  expect(rmdir).toHaveBeenLastCalledWith({ path: expect.stringMatching(/^hanja-progress-/u), directory: "CACHE", recursive: true });
+});
+
+it.each(["android", "ios"])("shares a UTF-8 cache file on %s", async (platform) => {
+  native.platform = platform;
+  writeFile.mockResolvedValueOnce({ uri: "file:///cache/hanja-progress.json" });
+  const { shareBackup } = await import("./shareBackup");
+  await shareBackup('{"name":"學"}');
+  expect(writeFile).toHaveBeenLastCalledWith({ path: expect.stringMatching(/^hanja-progress-[^/]+\/hanja-progress\.json$/u), recursive: true, data: '{"name":"學"}', directory: "CACHE", encoding: "utf8" });
+  expect(share).toHaveBeenCalledWith({ files: ["file:///cache/hanja-progress.json"] });
+  expect(rmdir).toHaveBeenLastCalledWith({ path: expect.stringMatching(/^hanja-progress-/u), directory: "CACHE", recursive: true });
+});
+
+it("preserves a share error when cache cleanup also fails", async () => {
+  native.platform = "android";
+  writeFile.mockResolvedValueOnce({ uri: "file:///cache/hanja-progress.json" });
+  share.mockRejectedValueOnce(new Error("Share unavailable"));
+  rmdir.mockRejectedValueOnce(new Error("Cache unavailable"));
+  const { shareBackup } = await import("./shareBackup");
+  await expect(shareBackup("{}")).rejects.toThrow("Share unavailable");
+});
 
 const TOKEN_KEY = "hanja-trainer:session-token";
 

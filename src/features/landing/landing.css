@@ -22,7 +22,8 @@
 .landing__features li { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); gap: var(--space-3) var(--space-7); padding: var(--space-6) 0; border-bottom: 1px solid var(--border-tan); }
 .landing__features h2 { margin: 0; font-size: var(--text-lg); }
 .landing__features p { max-width: 32em; line-height: 1.7; }
-.landing__stack { color: var(--muted); font-size: var(--text-sm); }
+.landing__links { display: flex; flex-wrap: wrap; gap: var(--space-4); margin-top: var(--space-4); }
+.landing:lang(ko) { word-break: keep-all; }
 @media (max-width: 720px) {
   .landing__hero { grid-template-columns: 1fr; }
   .landing__features li { grid-template-columns: 1fr; }

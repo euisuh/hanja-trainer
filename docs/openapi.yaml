@@ -1,0 +1,197 @@
+openapi: 3.1.0
+info:
+  title: Hanja Trainer CJK Dictionary
+  version: 1.0.0
+  description: >
+    Public curriculum dictionary. The bulk snapshot is served at
+    /datasets/cjk-v1.json and includes compounds and collection-wide source notices.
+    Data retains the licenses listed in data/SOURCES.md. The API version is
+    independent of the application release. Try the embed demo at /embed/.
+    Dictionary endpoints are rate limited per client IP and return HTTP 429
+    with Retry-After when the limit is reached.
+servers:
+  - url: https://hanja.uiseoya.com
+  - url: http://localhost:8787
+    description: Local development
+paths:
+  /api/v1/characters:
+    get:
+      summary: List characters for a curriculum level
+      operationId: listCharactersAtLevel
+      parameters:
+        - name: track
+          in: query
+          required: true
+          schema: { enum: [kr, jp, cn] }
+        - name: level
+          in: query
+          required: true
+          description: Exact Korean grade, Japanese JLPT level, or Mandarin HSK level.
+          schema: { type: string, minLength: 1, maxLength: 24 }
+          example: N3
+        - name: after
+          in: query
+          description: Exclusive canonical-key cursor from nextAfter.
+          schema: { type: string, maxLength: 16 }
+      responses:
+        '200':
+          description: Up to 100 characters ordered by canonical key.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [characters, nextAfter]
+                properties:
+                  characters:
+                    type: array
+                    items:
+                      type: object
+                      required: [key, glyph, meaningEn]
+                      properties:
+                        key: { type: string }
+                        glyph: { type: string }
+                        meaningEn: { type: string }
+                  nextAfter:
+                    type: [string, 'null']
+        '400':
+          description: Invalid or missing filter
+  /api/v1/characters/{key}:
+    get:
+      summary: Look up a canonical character key
+      description: URL-encode the canonical key from the bulk snapshot. Cross-origin reads are supported.
+      operationId: getCharacter
+      parameters:
+        - name: key
+          in: path
+          required: true
+          schema:
+            type: string
+          example: 一
+      responses:
+        '200':
+          description: Dictionary entry
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [key, variants, meaningEn, meaningKo, strokeCount, tracks, sentences]
+                properties:
+                  key:
+                    type: string
+                  variants:
+                    type: object
+                    additionalProperties:
+                      type: string
+                  meaningEn:
+                    type: string
+                  meaningKo:
+                    type: string
+                  strokeCount:
+                    type: [integer, 'null']
+                  tracks:
+                    type: array
+                    items:
+                      type: object
+                      required: [track, glyph, levelOrd]
+                      properties:
+                        track:
+                          enum: [kr, jp, cn]
+                        glyph:
+                          type: string
+                        levelOrd:
+                          type: integer
+                        reading:
+                          type: string
+                        on:
+                          type: string
+                        kun:
+                          type: string
+                        pinyin:
+                          type: string
+                  sentences:
+                    type: array
+                    items:
+                      type: object
+                      required: [track, text, source]
+                      properties:
+                        track:
+                          enum: [kr, jp, cn]
+                        text:
+                          type: string
+                        reading:
+                          type: [string, 'null']
+                        translationKo:
+                          type: string
+                        source:
+                          type: string
+        '400':
+          description: Invalid character key
+        '404':
+          description: Character not in the curriculum
+  /api/v1/search:
+    get:
+      summary: Find character keys by reading
+      operationId: searchReadings
+      parameters:
+        - name: reading
+          in: query
+          required: true
+          description: >
+            Korean full reading or any listed Hanja sound, Mandarin pinyin with optional
+            tone marks or numbers (all tones match), or either Japanese kana script
+            with optional boundary markers. Latin input is interpreted as pinyin.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 80
+          example: がく
+      responses:
+        '200':
+          description: Up to 50 matches ordered by canonical key
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [characters]
+                properties:
+                  characters:
+                    type: array
+                    items:
+                      type: object
+                      required: [key, meaningEn]
+                      properties:
+                        key: { type: string }
+                        meaningEn: { type: string }
+        '400':
+          description: Invalid or missing reading
+  /api/v1/characters/{key}/compounds:
+    get:
+      summary: Find compounds containing the canonical character
+      operationId: getCharacterCompounds
+      parameters:
+        - name: key
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: Up to 100 compounds with source links, or an empty list
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [compounds]
+                properties:
+                  compounds:
+                    type: array
+                    items:
+                      type: object
+                      required: [track, glyph, reading, level, sourceUrl]
+                      properties:
+                        track: { enum: [kr, jp, cn] }
+                        glyph: { type: string }
+                        reading: { type: string }
+                        level: { type: string }
+                        sourceUrl: { type: string, format: uri }
+        '400':
+          description: Invalid character key

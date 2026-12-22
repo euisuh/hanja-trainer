@@ -1,0 +1,41 @@
+import { readFileSync, readdirSync } from "node:fs";
+import type { SeedCharacterEntry } from "../shared/types.ts";
+import { parseSeed, parseSentenceSeed, parseWordSeed } from "./seed.ts";
+
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- Seed parsers validate parsed JSON at the file boundary.
+function readSeeds<T>(directory: string, parse: (value: unknown) => T): T[] {
+  return readdirSync(directory).filter((name) => name.endsWith(".json")).sort()
+    .map((name) => parse(JSON.parse(readFileSync(`${directory}/${name}`, "utf8"))));
+}
+
+export function exportCjk() {
+  const characters = new Map<string, SeedCharacterEntry>();
+  for (const document of readSeeds("data/characters", parseSeed)) {
+    for (const character of document.characters) {
+      const previous = characters.get(character.key);
+      if (previous) {
+        characters.set(character.key, {
+          ...character,
+          variants: { ...previous.variants, ...character.variants },
+          tracks: [...previous.tracks.filter((track) => !character.tracks.some((entry) => entry.track === track.track)), ...character.tracks],
+        });
+      } else characters.set(character.key, character);
+    }
+  }
+  return {
+    schemaVersion: 1,
+    generatedAt: new Date().toISOString(),
+    licenses: [
+      { source: "Unicode Unihan", license: "Unicode-3.0", url: "https://www.unicode.org/license.txt", applies_to: "Sourced character definitions, stroke counts, Mandarin readings and variant mappings" },
+      { source: "KANJIDIC2", license: "CC-BY-SA-4.0", url: "https://www.edrdg.org/edrdg/licence.html", applies_to: "Sourced Japanese character dictionary fields" },
+      { source: "HanjaDict", license: "MIT", url: "https://github.com/seyoungsong/hanjadict", applies_to: "Sourced Korean character readings and glosses" },
+      { source: "profesorm/hsk30", license: "CC-BY-4.0", url: "https://github.com/profesorm/hsk30", applies_to: "Sourced Chinese HSK curriculum membership" },
+      { source: "Wiktionary", license: "CC-BY-SA-4.0", url: "https://creativecommons.org/licenses/by-sa/4.0/", applies_to: "Compounds credited to Wiktionary by sourceUrl" },
+      { source: "Tatoeba", license: "CC-BY-2.0-FR OR CC0-1.0", url: "https://tatoeba.org/en/terms_of_use", applies_to: "Sentences with a Tatoeba source; follow the sentence link for its exact license and contributor" },
+    ],
+    sources: readFileSync("data/SOURCES.md", "utf8"),
+    characters: [...characters.values()],
+    words: readSeeds("data/words", parseWordSeed).flatMap((document) => document.words),
+    sentences: readSeeds("data/sentences", parseSentenceSeed).flatMap((document) => document.sentences),
+  };
+}

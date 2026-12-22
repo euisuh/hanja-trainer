@@ -2,17 +2,13 @@
 
 [![CI](https://github.com/euisuh/hanja-trainer/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/euisuh/hanja-trainer/actions/workflows/ci.yml)
 
+Practice Korean Hanja, Japanese Kanji and Mandarin Hanzi together with
+spaced repetition and real example sentences.
+
+**Try the [hosted app](https://hanja.uiseoya.com).** Guest practice and public
+dictionary endpoints are part of the pending 0.2.0 release.
+
 ![Landing page on desktop next to the Talk shadowing panel on a phone](docs/screenshots/hero.webp)
-
-Spaced-repetition trainer for Chinese-origin characters, taught across three
-tracks at once: Korean Hanja (한자능력검정), Japanese Kanji (JLPT/漢検) and
-Chinese Hanzi (HSK/通用规范汉字表). The same character is shown with its shared
-core meaning and its three readings, so the tracks reinforce each other. It is a
-single-user, keyboard-first app (1-4 answer, Enter advance, Esc pause) that also
-works on mobile. Example sentences come from real corpora and textbooks; none are
-AI-generated.
-
-Live demo: https://hanja.uiseoya.com (Continue as guest; no signup, progress kept 7 days in your browser)
 
 ## How it works
 
@@ -23,8 +19,122 @@ work through situation scenes (ordering at a cafe, asking someone to repeat),
 say each line from a Korean cue, and shadow it. Talk sentences are
 Tatoeba-sourced; a small number of staff lines are authored for this app and
 labeled "authored for this app" on the card. Speech feedback runs in the
-browser (recording and recognition stay on the device) and stores nothing; it
-compares what was heard with the line and does not score pronunciation.
+browser. Recordings stay on the device. Automatic comparison requires local
+recognition and an installed language pack. Self-grading is available when
+automatic comparison is unavailable.
+
+## Public CJK data
+
+The web build publishes a roughly 1 MB `/datasets/cjk-v1.json` snapshot with
+characters, variants, readings, compounds, sentences, and structured license
+metadata. Source terms include Unicode data terms, CC BY-SA 4.0 for KANJIDIC2
+and Wiktionary, and CC BY 2.0 FR or CC0 for Tatoeba sentences. Follow the field
+and row attribution in [data/SOURCES.md](data/SOURCES.md). Dictionary endpoints
+allow approximately 120 cache misses per minute per client IP at each Cloudflare location.
+
+```sh
+curl http://localhost:8787/api/v1/characters/%E5%AD%B8
+```
+
+Use `/api/v1/search?reading=がく` to find canonical keys by reading.
+Korean search matches every listed Hanja sound (e.g. `적` for 籍). Japanese
+search accepts either kana script and ignores reading markers. Use kana for
+Japanese input. Mandarin search accepts tone
+marks, tone numbers, or bare pinyin and matches across tones.
+Use `/api/v1/characters?track=jp&level=N3` to list the first 100 entries for a
+JLPT level, then pass `nextAfter` as `after` to fetch the next page. Use
+`/api/v1/characters/學/compounds` to retrieve compounds with their source links.
+
+Each GitHub release includes a versioned `hanja-trainer-cjk-dataset-<version>.tgz`.
+Install a downloaded archive with `npm install ./hanja-trainer-cjk-dataset-<version>.tgz`
+and import the snapshot from `@hanja-trainer/cjk-dataset/cjk-v1.json`.
+The archive includes source attribution and the release changelog.
+
+The [OpenAPI definition](docs/openapi.yaml) is served at `/api/v1/openapi.yaml`.
+Open `/embed/` on the same deployment to try three cards.
+On a blog or dictionary page, load the module from a deployment that includes
+this release and pass it a canonical character key. The public API and embed
+module allow cross-origin requests. The hosted snippet will work after deployment.
+
+```html
+<script type="module" src="https://hanja.uiseoya.com/embed/hanja-card.js"></script>
+<hanja-card key="學"></hanja-card>
+```
+
+### Dictionary MCP server
+
+Set the Streamable HTTP server URL to `http://localhost:8787/mcp` for local
+development. The hosted URL will be `https://hanja.uiseoya.com/mcp` after
+deployment. The server provides reading lookup, attributed compounds, and
+curriculum lists without a profile.
+
+For a stdio client, download the dataset archive from a release and run
+`npx -p ./hanja-trainer-cjk-dataset-0.2.0.tgz hanja-dictionary-mcp`,
+or use the script from a checkout. Set `HANJA_API_ORIGIN=http://localhost:8787`
+to query a local Worker.
+
+```json
+{
+  "mcpServers": {
+    "hanja-dictionary": {
+      "command": "node",
+      "args": ["/path/to/hanja-trainer/scripts/dictionary-mcp.mjs"]
+    }
+  }
+}
+```
+
+The server exposes `lookup_reading`, `compounds`, and `level_list` over stdio.
+Results include the dictionary URL and its original attribution fields.
+No account or local study history is required.
+
+### Flashcards for Anki and Pleco
+
+Generate the release files with `npm run export:flashcards`. In Anki, use
+**File → Import** with the `cjk-v1-anki-*.txt` file for each track you want.
+Each deck prompts with a track-qualified character and shows its reading and gloss.
+If you imported an older unqualified deck, remove it before importing the new cards
+to avoid keeping both versions.
+In Pleco, import `cjk-v1-pleco.tsv` as a UTF-8 text flashcard file.
+Keep `CJK-SOURCES.md` with the files when sharing them.
+[Anki text import](https://docs.ankiweb.net/manual/importing/text-files) ·
+[Pleco flashcard import](https://android.pleco.com/manual/240/flash.html)
+
+## Development
+
+Try it locally in about a minute: no Cloudflare account, the placeholder D1 ID is fine for `wrangler dev`. Run the commands below. For remote hosting see [Deploy your own](docs/deploy.md).
+
+```sh
+npm ci
+npx wrangler d1 migrations apply hanja --local
+npm run seed:local
+npm run dev
+```
+
+`npm run dev` builds the SPA, then starts `wrangler dev`. The SPA and API share
+one origin; verify the Worker with `curl http://localhost:8787/api/health`.
+
+### Profile privacy and progress
+
+Profile names are visible to signed-in or trusted devices. Guest profiles expire
+after seven days of inactivity or 30 days from creation. Export your learning
+data from Settings before signing in or before the guest profile expires. On
+Android and iOS, export opens the system share sheet. Once signed in to the
+destination profile, import the JSON in Settings. Backups include character schedules and history, session
+summaries, Talk progress, placement, curriculum completion, and preferences.
+Imports accept both backup versions up to 16 MiB and keep higher-repetition
+schedules. Give the destination the same curriculum content before restoring.
+When a backup exceeds the 16 MiB restore limit, Settings shows a warning and
+asks for a second click before sharing the file.
+
+Offline answers pending on the device are available for separate download when a
+guest reaches its write limit or the device cannot save the pending queue. See [operations](docs/operations.md#profile-list-privacy-and-guest-accounts).
+
+### Install the web app
+
+Use your browser’s install or Add to Home Screen option. After the first online
+visit, the app shell can reload offline. Loading profiles, fetching new cards,
+and syncing queued answers require a connection.
 
 ## Screenshots
 
@@ -82,18 +192,6 @@ only shows then), run `node scripts/capture-readme-screenshots.mjs`; usage is in
 the script header. Local D1 only; the microphone and speech recognition are
 stubbed so the shadowing panel can be captured headlessly.
 
-## Status and limits
-
-- About 160 authored Talk lines (listed in `data/conversation/audio-todo.json`)
-  have no generated audio yet; the card falls back to the browser's
-  `speechSynthesis` voice, which varies by device and can be absent.
-- Speech feedback compares the recognizer's transcript with the target line. It
-  is a text diff, not a pronunciation or pitch-accent score.
-- Guest accounts are per-visitor sandboxes: a fresh profile per browser, kept
-  7 days, never shared or merged.
-- The mobile wrappers build in CI but are not published to any store.
-- Open items are tracked in [GitHub issues](https://github.com/euisuh/hanja-trainer/issues).
-
 ## Tech stack
 
 - Cloudflare Workers (API and static assets), D1 (SQLite) and R2 (cached audio)
@@ -118,75 +216,32 @@ stubbed so the shadowing panel can be captured headlessly.
 Code is MIT (`LICENSE`). Data keeps its source licenses: see `NOTICE` and
 `data/SOURCES.md`.
 
-## Development
+## Status and limits
 
-```sh
-npm install
-npx wrangler d1 migrations apply hanja --local
-npm run seed:local
-npm run dev
-```
-
-`npm run dev` builds the SPA, then starts `wrangler dev`. The SPA and API share
-one origin; verify the Worker with `curl http://localhost:8787/api/health`.
-
-### Profile list privacy and guest accounts
-
-`GET /api/profiles` returns real profile names only to a caller that holds a
-real session, carries the `hanja_device` cookie (set by a successful PIN unlock
-or recovery in that browser, 400 days, rotated with the PIN), or when the only
-profile has no PIN. Everyone else, guests included, gets one nameless
-admin entry (`관리자`) so the owner can still unlock on a new device; family
-members on a new device appear after the admin unlocks there once. Native
-clients get no device cookie, so after their token expires they also see only
-the admin entry. The same trust (real session, device cookie, or the flag
-below) is required to select a PIN-less non-admin profile, so a hidden profile
-cannot be entered by guessing its id (`403 device_not_trusted`).
-
-The lone PIN-less profile still signs in automatically without a device
-cookie. That setup is public by design (see "Optional profile PIN"): nothing
-else exists to protect, and gating it would lock a PIN-less owner out with no
-way to earn the cookie. Set an admin PIN before exposing the site. A rejected
-session cookie never falls back to it unless the cookie was for that same
-profile, so an expired guest cookie gets `401` and is cleared.
-
-To list every profile anonymously, as before, start the Worker
-with `--var ALLOW_PROFILE_LIST:true` (e2e does) or set it in `vars`; it defaults
-to off.
-
-Visitors can continue as a guest: "Continue as guest" on the landing page, the
-"게스트" tile in the profile picker, or "게스트로 둘러보기" on the unlock screen.
-Each calls `POST /api/demo/session`. Every guest gets a private profile named
-`게스트` (`is_demo = 1`, no PIN, onboarded, Japanese track only). Guests never
-share an account, never see each other, and never see real profiles.
-
-- A guest session lasts 7 days after the last activity, and never more than
-  30 days after creation. Every guest request atomically checks and moves the
-  server-owned `demo_active_at` (migration 0034, written only from the Worker
-  clock, never from client data or `updated_at`) and renews the cookie to
-  expire at the same moment. An expired guest is rejected and then deleted,
-  with its data, by the next guest create.
-- Calling the endpoint again from a browser that still holds a valid guest
-  session resumes that same profile and its progress; otherwise it creates a
-  new one.
-- Limits: 5 creates per client IP per hour (hashed `CF-Connecting-IP`), 200
-  live guest profiles, 2,000 writes per guest profile.
-- Guests cannot change a PIN, manage profiles, or be selected by id. Guest rows
-  do not count toward the five-profile limit. Settings shows guests a notice
-  that progress stays on this browser for 7 days, with a link to sign in, which
-  ends the guest session.
+- The app interface is in Korean. Curriculum readings cover all three tracks.
+- About 160 authored Talk lines (listed in `data/conversation/audio-todo.json`)
+  have no generated audio yet; the card falls back to the browser's
+  `speechSynthesis` voice, which varies by device and can be absent.
+- Speech feedback compares the recognizer's transcript with the target line. It
+  is a text diff, not a pronunciation or pitch-accent score.
+- Guest accounts are per-visitor sandboxes: a fresh profile per browser, kept
+  7 days. Guests can export progress and restore it from a regular profile.
+  Progress backups use compact JSON. Exports over the 16 MiB restore limit carry an HTTP warning.
+- The mobile wrappers build in CI but are not published to any store.
+- Open items are tracked in [GitHub issues](https://github.com/euisuh/hanja-trainer/issues).
 
 ## Mobile (Capacitor)
 
 `android/` and `ios/` wrap the same SPA; see `docs/mobile-roadmap.md`. The app
-talks to the deployed Worker at `https://hanja.uiseoya.com`, so native sign-in
-needs a Worker that includes bearer tokens and Capacitor CORS.
+talks to the Worker specified by `VITE_API_ORIGIN`. Native sign-in needs a
+Worker that includes bearer tokens and Capacitor CORS.
 
 Requirements: Node 22+, Xcode for iOS, Android Studio with JDK 21 for Android.
 
 ```sh
-npm run ios       # builds with VITE_API_ORIGIN, syncs, opens Xcode
-npm run android   # builds with VITE_API_ORIGIN, syncs, opens Android Studio
+export VITE_API_ORIGIN=https://hanja.uiseoya.com
+npm run ios       # builds, syncs, opens Xcode
+npm run android   # builds, syncs, opens Android Studio
 ```
 
 `npm run build:mobile` only builds and runs `cap sync`. Rerun it after every web
@@ -209,8 +264,8 @@ Capacitor Preferences and restore missing localStorage entries before loading
 the app. Existing local values win, and entries from older builds are backed
 up at startup. Web builds keep localStorage only. The mirror is asynchronous:
 an abrupt process kill before a write finishes, or a native storage failure,
-can leave only the localStorage copy. This does not provide offline card
-downloads or persist the sign-in token (tracked separately in #288).
+can leave only the localStorage copy. Native sign-in tokens are stored separately in app-sandboxed Capacitor
+Preferences and expire within two hours.
 
 ## Checks and build
 
@@ -234,4 +289,6 @@ screenshots are written under `test-results/`.
 Runbooks live in `docs/`:
 
 - [`docs/operations.md`](docs/operations.md): D1 migrations, query diagnostics, offline review times, optional profile PIN.
-- [`docs/deploy.md`](docs/deploy.md): deploy steps and cached reading audio.
+- [`docs/deploy.md`](docs/deploy.md) covers self-hosting and reading audio.
+- [`docs/learning-evidence.md`](docs/learning-evidence.md) covers the research behind the study design.
+- [`docs/talk-mode.md`](docs/talk-mode.md) documents Talk mode.

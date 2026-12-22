@@ -72,6 +72,11 @@ const ranges = [
 ] as const;
 
 describe("timezone offset periods", () => {
+  it("bounds timezone SQL even for legacy dates several millennia apart", () => {
+    const sql = activityDaySql("America/Los_Angeles", -8_640_000_000_000_000, 8_640_000_000_000_000);
+    expect(sql.review.match(/WHEN/g)?.length).toBeLessThan(100);
+  });
+
   it("caches yearly transitions after the first calculation", async () => {
     vi.resetModules();
     const formatToParts = vi.spyOn(Intl.DateTimeFormat.prototype, "formatToParts");
@@ -105,5 +110,13 @@ describe("timezone offset periods", () => {
 
   it("keeps no-DST zones as one period", () => {
     expect(offsetPeriods("Asia/Seoul", ranges[4][1], NOW)).toEqual([{ offset: 32_400_000 }]);
+  });
+
+  it("clamps legacy minAt = 0 and far-future maxAt without exploding the period list", () => {
+    const periods = offsetPeriods("America/Los_Angeles", 0, Date.UTC(2099, 0, 1), NOW);
+    const clamped = offsetPeriods("America/Los_Angeles", Date.UTC(2010, 0, 1), NOW + 24 * 60 * 60_000, NOW);
+    expect(periods).toEqual(clamped);
+    // 2010..now+1d: two transitions per year at most.
+    expect(periods.length).toBeLessThan(2 * (new Date(NOW).getUTCFullYear() - 2010 + 3));
   });
 });

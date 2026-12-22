@@ -12,6 +12,17 @@ describe("API response errors", () => {
     vi.unstubAllGlobals();
   });
 
+  it("preserves the backup response and flags exports above the restore limit", async () => {
+    const json = JSON.stringify({ log: "學".repeat(6 * 1024 * 1024) });
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(json, {
+      headers: { "content-type": "application/json", "x-hanja-backup-warning": "restore-limit-exceeded" },
+    })));
+
+    const backup = await apiClient.exportLearningData();
+    expect(backup.restoreLimitExceeded).toBe(true);
+    expect(backup.json === json).toBe(true);
+  });
+
   it("reports a redirected HTML login page as authentication required", async () => {
     const response = new Response("<html>Access login</html>", { status: 200, headers: { "content-type": "text/html" } });
     Object.defineProperty(response, "redirected", { value: true });
@@ -71,6 +82,7 @@ describe("review retry classification", () => {
   it("retries only network, timeout, throttling, and service failures", () => {
     expect(retryDelayMs(new ApiClientError(408, "timeout", "timeout"), 0)).not.toBeNull();
     expect(retryDelayMs(new ApiClientError(500, "server", "server"), 0)).not.toBeNull();
+    expect(retryDelayMs(new ApiClientError(429, "demo_quota", "quota"), 0)).toBeNull();
     expect(retryDelayMs(new ApiClientError(400, "invalid_review", "bad"), 0)).toBeNull();
     expect(retryDelayMs(new DOMException("cancelled", "AbortError"), 0)).toBeNull();
   });
@@ -133,6 +145,7 @@ describe("profile update notifications", () => {
 
     expect(events).toHaveLength(1);
     expect(events[0]).toBeInstanceOf(CustomEvent);
+    // SAFETY: The assertion above checks the runtime event class.
     expect((events[0] as CustomEvent).detail).toEqual(profile);
   });
 
@@ -173,6 +186,7 @@ describe("native session token", () => {
   });
 
   function sent(fetchMock: ReturnType<typeof vi.fn>, call: number) {
+    // SAFETY: apiClient calls the fetch mock with a URL string and RequestInit.
     const [url, init] = fetchMock.mock.calls[call] as [string, RequestInit];
     return { url, init, headers: new Headers(init.headers) };
   }
@@ -205,7 +219,7 @@ describe("native session token", () => {
 
     await expect(apiClient.unlockPin(1, "1234")).resolves.toMatchObject({ recoveryCode: "ABCDEFGHJK" });
     expect(getSessionToken()).toBe("1.100.unlock");
-    await apiClient.recoverPin(1, "ABCDEFGHJK");
+    await apiClient.recoverPin(1, "ABCDEFGHJK", "4321");
     expect(getSessionToken()).toBe("1.100.recover");
   });
 
@@ -294,6 +308,7 @@ describe("client compatibility", () => {
     vi.stubGlobal("fetch", fetchMock);
     setApiProfileId(7);
     await expect(apiClient.clientConfig()).rejects.toMatchObject({ code: "profile_required" });
+    // SAFETY: apiClient calls the fetch mock with a URL string and RequestInit.
     const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];
     expect(url).toBe("/api/client-config");
     expect(new Headers(init.headers).get(PROFILE_EXPECTATION_HEADER)).toBeNull();

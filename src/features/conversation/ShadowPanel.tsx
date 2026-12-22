@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { ConversationGrade } from "../../../shared/api";
 import { scoreSpeech, speechHints, suggestGrade, type SpeechScore } from "../../../shared/speechScore";
 import { LocalRecorder, localRecordingSupported, speechLanguages, type LocalRecordingState } from "../study/speech";
-import { startRecognition, type ActiveRecognition } from "../study/recognition";
+import { installSpeechPack, startRecognition, type ActiveRecognition } from "../study/recognition";
 
 type ShadowGrade = Extract<ConversationGrade, "again" | "hard" | "good">;
 import { SpeedControl, type SpeedProps } from "./SpeedControl";
@@ -14,7 +14,7 @@ type Props = SpeedProps & {
   onRate: (grade: ShadowGrade) => void;
   onClose: () => void;
 };
-type Heard = { status: "idle" | "listening" | "unavailable" } | { status: "scored"; result: SpeechScore };
+type Heard = { status: "idle" | "listening" | "unavailable" } | { status: "scored"; result: SpeechScore } | { status: "language-not-supported"; downloadable: boolean } | { status: "installing" | "installed" | "install-error" };
 
 const grades: ReadonlyArray<readonly [ShadowGrade, string]> = [["again", "다시"], ["hard", "비슷해요"], ["good", "좋아요"]];
 
@@ -37,6 +37,7 @@ export function ShadowPanel({ targets, speed, changeSpeed, onPlayReference, onRa
       setPicked(null);
       const active = startRecognition(speechLanguages.jp, (result) => {
         recognitionRef.current = null;
+        if (result.status === "language-not-supported") { setHeard(result); return; }
         if (result.status !== "ok") { setHeard({ status: "unavailable" }); return; }
         const scored = scoreSpeech(result.transcript, targetsRef.current);
         setHeard({ status: "scored", result: scored });
@@ -72,7 +73,7 @@ export function ShadowPanel({ targets, speed, changeSpeed, onPlayReference, onRa
     <div className="talk-screen__shadow-actions">
       <SpeedControl speed={speed} changeSpeed={changeSpeed} />
       <button onClick={onPlayReference} type="button">원어민 듣기</button>
-      <button disabled={recording.status === "requesting" || unsupported} onClick={toggle} type="button">{recording.status === "recording" ? "녹음 중지" : ready ? "다시 녹음" : "녹음 시작"}</button>
+      <button disabled={recording.status === "requesting" || unsupported || heard.status === "installing"} onClick={toggle} type="button">{recording.status === "recording" ? "녹음 중지" : ready ? "다시 녹음" : "녹음 시작"}</button>
     </div>
     {recording.status === "requesting" && <p>마이크 권한을 확인하는 중…</p>}
     {recording.status === "recording" && <p>녹음 중… 최대 15초</p>}
@@ -82,6 +83,16 @@ export function ShadowPanel({ targets, speed, changeSpeed, onPlayReference, onRa
     {unsupported && <p role="alert">이 브라우저는 녹음을 지원하지 않습니다. 듣고 따라 한 뒤 직접 평가하세요.</p>}
     {ready && <label className="talk-screen__self-audio">내 목소리 <audio controls onPlay={(event) => { event.currentTarget.playbackRate = speed; }} src={recording.url} /></label>}
     {ready && heard.status === "unavailable" && <p>이 기기에서는 자동 비교를 쓸 수 없습니다. 두 소리를 비교해 직접 평가하세요.</p>}
+    {heard.status === "language-not-supported" && <div>
+      <p role="status">음성 팩 설치 필요</p>
+      {heard.downloadable && <button disabled={recording.status === "recording"} onClick={() => {
+        setHeard({ status: "installing" });
+        void installSpeechPack(speechLanguages.jp).then((installed) => setHeard({ status: installed ? "installed" : "install-error" }));
+      }} type="button">일본어 음성 팩 설치</button>}
+    </div>}
+    {heard.status === "installing" && <p role="status">음성 팩 설치 중…</p>}
+    {heard.status === "installed" && <p role="status">설치했습니다. 다시 녹음해 주세요.</p>}
+    {heard.status === "install-error" && <p role="alert">음성 팩을 설치하지 못했습니다. 다시 녹음해 시도하세요.</p>}
     {ready && heard.status === "listening" && <p>인식하는 중…</p>}
     {heard.status === "scored" && <div aria-live="polite" className="talk-screen__heard">
       <p>인식된 소리 · 비교 {Math.round(heard.result.score * 100)}%</p>

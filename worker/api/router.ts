@@ -1,3 +1,4 @@
+import { dictionaryServer, httpVersions, type JsonValue } from "../../shared/dictionary-mcp.mjs";
 /* oxlint-disable anti-slop/no-unknown-parameters, anti-slop/no-runtime-typeof, anti-slop/require-safety-comment-for-type-assertion, anti-slop/no-unsafe-dictionary-type, anti-slop/no-conditional-empty-object-spread -- Existing request router predates changed-file lint; conversation route follows its established validation contract. */
 import { TRACKS, type Track } from "../../shared/types";
 import { MAX_REVIEW_BATCH_SIZE, PROFILE_EXPECTATION_HEADER, SESSION_TOKEN_HEADER, SESSION_TRANSPORT_HEADER, type ApiErrorBody, type ClientConfigResponse, type SessionMode, type StartSessionRequest } from "../../shared/api";
@@ -8,6 +9,7 @@ import { ConversationTargetNotFound, parseConversationAttempt, submitConversatio
 import { createSession, getProfile, parseSessionRequest } from "./sessions";
 import { parsePlacementAnswers, scoreAndSavePlacement } from "./placement";
 import { getOnboardingState, getSettings, parseSettingsPatch, patchSettings } from "./settings";
+import { exportLearningData, importLearningData, MAX_IMPORT_BYTES } from "./export";
 import { getStats } from "./stats";
 import { clearLegacyPinCookie, clearSessionCookie, createSessionToken, deviceCookie, GUEST_IDLE_MS, guestTtl, findPinRecord, listProfiles, PIN_COOKIE, verifyDeviceCookie, PinError, readOnlyProfile, recoverAdminPin, removeDevicePin, resolveSession, selectProfile, sessionCookie, setDevicePin, unlockDevice, type SessionCredentials } from "../auth/pin";
 import { completeUnitTest, parseUnitTestSubmission, UnitTestError } from "./unitTest";
@@ -15,6 +17,9 @@ import { createProfile, deleteProfile, ProfileError, renameProfile } from "./pro
 import { getConversationProgress, getConversationSession, getConversationUnit, getConversationUnits, getDueConversationChunks, parseConversationCheckin, saveConversationCheckin } from "./conversation";
 import { getConversationStats } from "./conversationStats";
 import { consumeDemoWrite, createDemoSession, touchGuest } from "./demo";
+import { characterCompounds, charactersAtLevel, normalizeReading, searchReadings } from "./dictionary";
+import { getCharacter } from "../db/characters";
+import { ScheduleConflict } from "../db/scheduleConflict";
 import type { PublicProfile } from "../../shared/api";
 
 // Set ALLOW_PROFILE_LIST="true" (wrangler `vars` or `--var`) to list every real
@@ -50,6 +55,7 @@ function withCors(response: Response, origin: string): Response {
   const headers = new Headers(response.headers);
   headers.set("access-control-allow-origin", origin);
   headers.set("access-control-expose-headers", `${SESSION_TOKEN_HEADER}, retry-after`);
+  if (headers.has("x-hanja-backup-warning")) headers.append("access-control-expose-headers", "x-hanja-backup-warning");
   headers.append("vary", "origin");
   return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
 }
@@ -137,7 +143,7 @@ function startRequest(value: unknown): StartSessionRequest & { limit: number } |
   };
 }
 
-async function dispatchApiRequest(request: Request, env: Env, profileId: number): Promise<Response> {
+async function dispatchApiRequest(request: Request, env: Env, profileId: number, now: number, isDemo: boolean): Promise<Response> {
   const url = new URL(request.url);
   const { pathname } = url;
   if (request.method === "GET" && pathname === "/api/health") return Response.json({ ok: true });
@@ -190,12 +196,7 @@ async function dispatchApiRequest(request: Request, env: Env, profileId: number)
     }
 
     if (request.method === "POST" && pathname === "/api/session/start") {
-      let value: unknown;
-      try {
-        value = await request.json();
-      } catch {
-        return error(400, "invalid_json", "request body must be valid JSON");
-      }
+      const value = await readJson(request);
       const input = startRequest(value);
       if (!input) return error(400, "invalid_session_request", "mode, tracks, or limit is invalid");
       return Response.json(await startSession(env.DB, profileId, input));
@@ -205,20 +206,14 @@ async function dispatchApiRequest(request: Request, env: Env, profileId: number)
     if (unitTestMatch) {
       const unitId = Number(unitTestMatch[1]);
       if (!Number.isSafeInteger(unitId) || unitId < 1) return error(400, "invalid_unit_test", "unit id is invalid");
-      let value: unknown;
-      try { value = await request.json(); } catch { return error(400, "invalid_json", "request body must be valid JSON"); }
+      const value = await readJson(request);
       const submission = parseUnitTestSubmission(value);
       if (!submission) return error(400, "invalid_unit_test", "unit test submission is invalid");
       return Response.json(await completeUnitTest(env.DB, profileId, unitId, submission.sessionId, submission.answers));
     }
 
     if (request.method === "POST" && (pathname === "/api/reviews" || pathname === "/api/reviews/batch")) {
-      let value: unknown;
-      try {
-        value = await request.json();
-      } catch {
-        return error(400, "invalid_json", "request body must be valid JSON");
-      }
+      const value = await readJson(request);
       if (pathname.endsWith("/batch")) {
         if (!Array.isArray(value) || value.length < 1 || value.length > MAX_REVIEW_BATCH_SIZE) return error(400, "invalid_review_batch", `body must be an array of 1 to ${MAX_REVIEW_BATCH_SIZE} reviews`);
         const inputs = value.map((item) => parseReviewRequest(item));
@@ -231,12 +226,7 @@ async function dispatchApiRequest(request: Request, env: Env, profileId: number)
     }
 
     if (request.method === "POST" && pathname === "/api/conv/attempts") {
-      let value: unknown;
-      try {
-        value = await request.json();
-      } catch {
-        return error(400, "invalid_json", "request body must be valid JSON");
-      }
+      const value = await readJson(request);
       if (!Array.isArray(value) || value.length < 1 || value.length > MAX_REVIEW_BATCH_SIZE) return error(400, "invalid_conversation_attempt_batch", `body must be an array of 1 to ${MAX_REVIEW_BATCH_SIZE} attempts`);
       const inputs = value.map((item) => parseConversationAttempt(item));
       if (inputs.some((input) => input === null)) return error(400, "invalid_conversation_attempt", "conversation attempt fields are invalid");
@@ -244,12 +234,7 @@ async function dispatchApiRequest(request: Request, env: Env, profileId: number)
     }
 
     if (request.method === "POST" && pathname === "/api/conv/checkins") {
-      let value: unknown;
-      try {
-        value = await request.json();
-      } catch {
-        return error(400, "invalid_json", "request body must be valid JSON");
-      }
+      const value = await readJson(request);
       const input = parseConversationCheckin(value);
       if (!input) return error(400, "invalid_conversation_checkin", "unit id or note is invalid");
       const checkin = await saveConversationCheckin(env.DB, profileId, input);
@@ -263,22 +248,19 @@ async function dispatchApiRequest(request: Request, env: Env, profileId: number)
     }
 
     if (request.method === "POST" && pathname === "/api/sessions") {
-      let value: unknown;
-      try {
-        value = await request.json();
-      } catch {
-        return error(400, "invalid_json", "request body must be valid JSON");
-      }
-      const input = parseSessionRequest(value);
+      const value = await readJson(request);
+      const input = parseSessionRequest(value, now, !isDemo);
       if (!input) return error(400, "invalid_session_summary", "session fields are invalid");
       return Response.json(await createSession(env.DB, profileId, input));
     }
 
+    if (request.method === "GET" && pathname === "/api/export") return exportLearningData(env.DB, profileId);
+    if (request.method === "POST" && pathname === "/api/import") return await importLearningData(env.DB, profileId, await readJson(request, MAX_IMPORT_BYTES));
+
     if (request.method === "GET" && pathname === "/api/profile") return Response.json(await getProfile(env.DB, profileId));
 
     if (request.method === "POST" && pathname === "/api/placement/score") {
-      let value: unknown;
-      try { value = await request.json(); } catch { return error(400, "invalid_json", "request body must be valid JSON"); }
+      const value = await readJson(request);
       const answers = parsePlacementAnswers(value);
       if (!answers) return error(400, "invalid_placement", "placement answers are invalid");
       return Response.json(await scoreAndSavePlacement(env.DB, profileId, answers));
@@ -287,8 +269,7 @@ async function dispatchApiRequest(request: Request, env: Env, profileId: number)
     if (request.method === "GET" && pathname === "/api/settings") return Response.json(await getSettings(env.DB, profileId));
 
     if (request.method === "PATCH" && pathname === "/api/settings") {
-      let value: unknown;
-      try { value = await request.json(); } catch { return error(400, "invalid_json", "request body must be valid JSON"); }
+      const value = await readJson(request);
       const patch = parseSettingsPatch(value);
       if (!patch) return error(400, "invalid_settings", "settings fields are invalid");
       return Response.json(await patchSettings(env.DB, profileId, patch));
@@ -298,8 +279,7 @@ async function dispatchApiRequest(request: Request, env: Env, profileId: number)
     if (request.method === "GET" && pathname === "/api/onboarding-state") return Response.json(await getOnboardingState(env.DB, profileId));
 
     if (request.method === "POST" && pathname === "/api/profiles") {
-      let value: unknown;
-      try { value = await request.json(); } catch { return error(400, "invalid_json", "request body must be valid JSON"); }
+      const value = await readJson(request);
       return Response.json(await createProfile(env.DB, profileId, value), { status: 201 });
     }
 
@@ -311,17 +291,44 @@ async function dispatchApiRequest(request: Request, env: Env, profileId: number)
         await deleteProfile(env.DB, profileId, targetId);
         return Response.json({ deleted: true });
       }
-      let value: unknown;
-      try { value = await request.json(); } catch { return error(400, "invalid_json", "request body must be valid JSON"); }
+      const value = await readJson(request);
       return Response.json(await renameProfile(env.DB, profileId, targetId, value));
     }
 
   return error(404, "not_found", "API route was not found");
 }
 
+async function readJson(request: Request, limit = 65_536): Promise<JsonValue> {
+  const oversized = () => new PinError(413, "body_too_large", "Request body exceeds the byte limit");
+  if (Number(request.headers.get("content-length")) > limit) throw oversized();
+  const reader = request.body?.getReader();
+  const decoder = new TextDecoder("utf-8", { fatal: true });
+  let bytes = 0;
+  let text = "";
+  try {
+    if (reader) {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        bytes += value.byteLength;
+        if (bytes > limit) {
+          void reader.cancel().catch(() => undefined);
+          throw oversized();
+        }
+        text += decoder.decode(value, { stream: true });
+      }
+    }
+    return JSON.parse(text + decoder.decode());
+  } catch (caught) {
+    if (caught instanceof PinError) throw caught;
+    throw new PinError(400, "invalid_json", "request body must be valid JSON");
+  } finally {
+    reader?.releaseLock();
+  }
+}
+
 async function jsonBody(request: Request): Promise<Record<string, unknown>> {
-  let value: unknown;
-  try { value = await request.json(); } catch { throw new PinError(400, "invalid_json", "request body must be valid JSON"); }
+  const value = await readJson(request, 4_096);
   if (typeof value !== "object" || value === null || Array.isArray(value)) throw new PinError(400, "invalid_json", "request body must be a JSON object");
   return value as Record<string, unknown>;
 }
@@ -331,9 +338,11 @@ function profileId(value: unknown): number {
   return value as number;
 }
 
-export async function routeApiRequest(request: Request, env: Env, now = Date.now()): Promise<Response> {
+export async function routeApiRequest(request: Request, env: Env, now = Date.now(), ctx?: Pick<ExecutionContext, "waitUntil">): Promise<Response> {
+  const url = new URL(request.url);
+  if (url.pathname === "/mcp") return handleMcp(request, url, env, now, ctx);
   const origin = nativeOrigin(request);
-  if (!origin) return handleApiRequest(request, env, now, false);
+  if (!origin) return handleApiRequest(request, env, now, false, ctx);
   if (request.method === "OPTIONS") {
     return new Response(null, {
       status: 204,
@@ -346,16 +355,109 @@ export async function routeApiRequest(request: Request, env: Env, now = Date.now
       },
     });
   }
-  return withCors(await handleApiRequest(request, env, now, true), origin);
+  return withCors(await handleApiRequest(request, env, now, true, ctx), origin);
 }
 
-async function handleApiRequest(request: Request, env: ApiEnv, now: number, native: boolean): Promise<Response> {
+async function dictionaryRateLimit(request: Request, env: ApiEnv): Promise<Response | null> {
+  const key = request.headers.get("cf-connecting-ip") ?? request.url;
+  if ((await env.DICTIONARY_LIMIT.limit({ key })).success) return null;
+  return Response.json({ error: "rate_limited" }, { status: 429, headers: {
+    "access-control-allow-origin": "*", "cache-control": "no-store", "retry-after": "60",
+  } });
+}
+
+async function handleMcp(request: Request, url: URL, env: ApiEnv, now: number, ctx?: Pick<ExecutionContext, "waitUntil">): Promise<Response> {
+  const origin = request.headers.get("origin");
+  if (origin !== null && origin !== url.origin) return new Response(null, { status: 403 });
+  if (request.method !== "POST") return new Response(null, { status: 405, headers: { allow: "POST" } });
+  const version = request.headers.get("mcp-protocol-version");
+  if (version !== null && !httpVersions.includes(version)) return new Response(null, { status: 400 });
+  const limited = await dictionaryRateLimit(request, env);
+  if (limited) return limited;
+  let message: JsonValue;
+  try {
+    message = await readJson(request, 16_384);
+  } catch (caught) {
+    if (caught instanceof PinError && caught.status === 413) return new Response(null, { status: 413 });
+    return Response.json({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error" } }, { status: 400 });
+  }
+  const handle = dictionaryServer(url.origin, (target, init) =>
+    handleApiRequest(new Request(target, init), env, now, false, ctx, true), httpVersions);
+  const result = await handle(message);
+  return result === undefined ? new Response(null, { status: 202 }) : Response.json(result);
+}
+
+async function cacheDictionaryResponse(url: string, request: Request, env: ApiEnv, alreadyLimited: boolean, ctx: Pick<ExecutionContext, "waitUntil"> | undefined, load: () => Promise<Response>) {
+  // SAFETY: Workers adds the default edge cache to CacheStorage. Node tests omit it.
+  const edge = (globalThis.caches as (CacheStorage & { default?: Cache }) | undefined)?.default;
+  const key = new Request(url);
+  const cached = await edge?.match(key);
+  if (cached) return cached;
+  const limited = alreadyLimited ? null : await dictionaryRateLimit(request, env);
+  if (limited) return limited;
+  const response = await load();
+  if (edge && response.ok) {
+    const write = edge.put(key, response.clone());
+    if (ctx) ctx.waitUntil(write);
+    else await write;
+  }
+  return response;
+}
+
+async function handleApiRequest(request: Request, env: ApiEnv, now: number, native: boolean, ctx?: Pick<ExecutionContext, "waitUntil">, alreadyLimited = false): Promise<Response> {
   try {
     const url = new URL(request.url);
     if (!native && request.method !== "GET" && request.method !== "HEAD" && crossSite(request, url)) {
       return error(403, "cross_site_request", "cross-site requests are not allowed");
     }
     const { pathname } = url;
+    const headers = { "access-control-allow-origin": "*", "cache-control": "public, max-age=300" };
+    if (request.method === "GET" && pathname === "/api/v1/search") {
+      const raw = url.searchParams.get("reading")?.trim() ?? "";
+      const reading = normalizeReading(raw);
+      if (!reading || raw.length > 80 || reading.length > 80 || reading.includes("・")) {
+        return Response.json({ error: "invalid_reading" }, { status: 400, headers: { "access-control-allow-origin": "*" } });
+      }
+      const query = new URLSearchParams({ reading });
+      return cacheDictionaryResponse(`${url.origin}${pathname}?${query}`, request, env, alreadyLimited, ctx,
+        async () => Response.json({ characters: await searchReadings(env.DB, reading) }, { headers }));
+    }
+    if (request.method === "GET" && pathname === "/api/v1/characters") {
+      const track = parseTrack(url.searchParams.get("track"));
+      const level = url.searchParams.get("level")?.trim() ?? "";
+      const after = url.searchParams.get("after") ?? "";
+      if (!track || !level || level.length > 24 || after.length > 16) {
+        return Response.json({ error: "invalid_character_filter" }, { status: 400, headers });
+      }
+      const query = new URLSearchParams({ track, level, after });
+      return cacheDictionaryResponse(`${url.origin}${pathname}?${query}`, request, env, alreadyLimited, ctx,
+        async () => Response.json(await charactersAtLevel(env.DB, track, level, after), { headers }));
+    }
+    if (request.method === "GET" && pathname.startsWith("/api/v1/characters/")) {
+      const compounds = pathname.endsWith("/compounds");
+      const suffix = compounds ? "/compounds".length : 0;
+      let key: string;
+      try {
+        key = decodeURIComponent(pathname.slice("/api/v1/characters/".length, pathname.length - suffix));
+      } catch {
+        return Response.json({ error: "invalid_character_key" }, { status: 400, headers });
+      }
+      if (!key || key.includes("/")) return Response.json({ error: "invalid_character_key" }, { status: 400, headers });
+      return cacheDictionaryResponse(url.origin + pathname, request, env, alreadyLimited, ctx, async () => {
+        if (compounds) return Response.json({ compounds: await characterCompounds(env.DB, key) }, { headers });
+        const character = await getCharacter(env.DB, key);
+        if (!character) return Response.json({ error: "character_not_found" }, { status: 404, headers });
+        return Response.json({
+          key: character.key,
+          variants: character.variants,
+          meaningEn: character.meaningEn,
+          meaningKo: character.meaningKo,
+          strokeCount: character.strokeCount,
+          tracks: character.tracks,
+          sentences: character.sentences,
+        }, { headers });
+      });
+    }
     const credentials: SessionCredentials = native
       ? { cookie: null, authorization: request.headers.get("authorization") ?? "" }
       : { cookie: request.headers.get("cookie"), authorization: request.headers.get("authorization") };
@@ -386,7 +488,7 @@ async function handleApiRequest(request: Request, env: ApiEnv, now: number, nati
     if (request.method === "POST" && pathname === "/api/pin/recover") {
       const body = await jsonBody(request);
       const id = profileId(body.profileId);
-      const token = await recoverAdminPin(env.DB, id, body.code, now);
+      const token = await recoverAdminPin(env.DB, id, body.code, body.pin, now);
       return issueSession(request, { recovered: true }, token, await deviceCookie(env.DB, id, now));
     }
     if (request.method === "POST" && pathname === "/api/profiles/select") {
@@ -429,8 +531,8 @@ async function handleApiRequest(request: Request, env: ApiEnv, now: number, nati
     }
 
     if (record.is_demo) {
-      // Sandboxes cannot touch credentials or profile management, and every write spends quota.
-      if (pathname === "/api/pin" || (pathname.startsWith("/api/profiles") && request.method !== "GET")) {
+      // Block bulk restores before charging the guest write quota.
+      if (pathname === "/api/import" || pathname === "/api/pin" || (pathname.startsWith("/api/profiles") && request.method !== "GET")) {
         return error(403, "demo_forbidden", "Not available in the demo");
       }
       if (!await touchGuest(env.DB, record.id, now)) {
@@ -450,7 +552,7 @@ async function handleApiRequest(request: Request, env: ApiEnv, now: number, nati
       return withCookie(Response.json({ enabled: false }), clearSessionCookie);
     }
 
-    const response = await dispatchApiRequest(request, env, record.id);
+    const response = await dispatchApiRequest(request, env, record.id, now, Boolean(record.is_demo));
     const ttl = record.is_demo ? guestTtl(record, now) : undefined;
     return record.pin_secret ? renewSession(response, credentials, await createSessionToken(record.id, record.pin_secret, now, ttl), ttl) : response;
   } catch (caught) {
@@ -460,6 +562,7 @@ async function handleApiRequest(request: Request, env: ApiEnv, now: number, nati
     if (caught instanceof ReviewTargetLocked) return error(409, "review_target_locked", "This review target is not available yet");
     if (caught instanceof ReviewTargetNotFound) return error(404, "character_not_found", "character track was not found");
     if (caught instanceof ConversationTargetNotFound) return error(404, "conversation_target_not_found", "conversation chunk or scene was not found");
+    if (caught instanceof ScheduleConflict) return error(503, "schedule_conflict", "Please retry this submission");
     console.error(caught);
     return error(500, "internal_error", "request could not be completed");
   }

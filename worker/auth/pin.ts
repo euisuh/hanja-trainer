@@ -137,9 +137,9 @@ export async function readPinRecord(db: D1Database, profileId: number): Promise<
 
 export async function listProfiles(db: D1Database): Promise<PublicProfile[]> {
   const result = await db.prepare(`
-    SELECT id, name, pin_hash IS NOT NULL AS has_pin, is_admin
+    SELECT id, name, pin_hash IS NOT NULL OR COALESCE(pin_secret LIKE ?1, 0) AS has_pin, is_admin
     FROM profile WHERE is_demo = 0 ORDER BY id
-  `).all<{ id: number; name: string; has_pin: number; is_admin: number }>();
+  `).bind(`${RECOVERED_SECRET_PREFIX}%`).all<{ id: number; name: string; has_pin: number; is_admin: number }>();
   return result.results.map((profile) => ({
     id: profile.id,
     name: profile.name,
@@ -184,26 +184,31 @@ export async function setDevicePin(
   const hasPin = record.pin_hash !== null && record.pin_salt !== null && record.pin_iterations !== null;
   const hasNoPin = record.pin_hash === null && record.pin_salt === null && record.pin_iterations === null;
   if (!hasPin && !hasNoPin) throw pinConflict();
-  if (hasPin && (!isPin(currentPin) || !await matchesPin(record, currentPin, derive))) {
-    throw new PinError(401, "invalid_current_pin", "current PIN is incorrect");
-  }
-  const credentials = await createPinCredentials(pin, derive);
-  const recovery = record.is_admin && !hasPin ? await createRecoveryCredentials(derive) : null;
-  const result = await db.prepare(`
-    UPDATE profile SET pin_hash = ?1, pin_salt = ?2, pin_iterations = ?3, pin_secret = ?4,
-      recovery_hash = ?5, recovery_salt = ?6, recovery_iterations = ?7,
-      pin_failures = 0, pin_locked_until = NULL, updated_at = ?8
-    WHERE id = ?9 AND pin_hash IS ?10 AND pin_salt IS ?11
-      AND pin_iterations IS ?12 AND pin_secret IS ?13
-      AND recovery_hash IS ?14 AND recovery_salt IS ?15 AND recovery_iterations IS ?16
-  `).bind(
-    credentials.hash, credentials.salt, credentials.iterations, credentials.secret,
-    recovery?.hash ?? record.recovery_hash, recovery?.salt ?? record.recovery_salt, recovery?.iterations ?? record.recovery_iterations,
-    now, profileId, record.pin_hash, record.pin_salt, record.pin_iterations, record.pin_secret,
-    record.recovery_hash, record.recovery_salt, record.recovery_iterations,
-  ).run();
-  if (result.meta.changes !== 1) throw pinConflict();
-  return recovery?.code ?? null;
+  const change = async (verified: PinRecord) => {
+    const credentials = await createPinCredentials(pin, derive);
+    const recovery = record.is_admin && !hasPin ? await createRecoveryCredentials(derive) : null;
+    const result = await db.prepare(`
+      UPDATE profile SET pin_hash = ?1, pin_salt = ?2, pin_iterations = ?3, pin_secret = ?4,
+        recovery_hash = ?5, recovery_salt = ?6, recovery_iterations = ?7,
+        pin_failures = 0, pin_locked_until = NULL, updated_at = ?8
+      WHERE id = ?9 AND pin_hash IS ?10 AND pin_salt IS ?11
+        AND pin_iterations IS ?12 AND pin_secret IS ?13
+        AND recovery_hash IS ?14 AND recovery_salt IS ?15 AND recovery_iterations IS ?16
+        AND pin_failures = ?17 AND pin_locked_until IS ?18
+    `).bind(
+      credentials.hash, credentials.salt, credentials.iterations, credentials.secret,
+      recovery?.hash ?? record.recovery_hash, recovery?.salt ?? record.recovery_salt, recovery?.iterations ?? record.recovery_iterations,
+      now, profileId, record.pin_hash, record.pin_salt, record.pin_iterations, record.pin_secret,
+      record.recovery_hash, record.recovery_salt, record.recovery_iterations,
+      verified.pin_failures, verified.pin_locked_until,
+    ).run();
+    return result.meta.changes === 1 ? { recoveryCode: recovery?.code ?? null } : null;
+  };
+  const changed = hasPin
+    ? await authenticate(db, profileId, "pin", currentPin, now, change, derive, record)
+    : await change(record);
+  if (!changed) throw pinConflict();
+  return changed.recoveryCode;
 }
 
 export async function removeDevicePin(
@@ -215,25 +220,28 @@ export async function removeDevicePin(
 ): Promise<void> {
   const record = await readPinRecord(db, profileId);
   if (!record.pin_hash) throw new PinError(400, "pin_not_set", "profile PIN is not set");
-  if (!isPin(currentPin) || !await matchesPin(record, currentPin, derive)) {
-    throw new PinError(401, "invalid_current_pin", "current PIN is incorrect");
-  }
-  const result = await db.prepare(`
-    UPDATE profile SET pin_hash = NULL, pin_salt = NULL, pin_iterations = NULL, pin_secret = ?1,
-      recovery_hash = NULL, recovery_salt = NULL, recovery_iterations = NULL,
-      pin_failures = 0, pin_locked_until = NULL, updated_at = ?2
-    WHERE id = ?3 AND pin_hash IS ?4 AND pin_salt IS ?5
-      AND pin_iterations IS ?6 AND pin_secret IS ?7
-      AND recovery_hash IS ?8 AND recovery_salt IS ?9 AND recovery_iterations IS ?10
-      AND (is_admin = 0 OR (SELECT COUNT(*) FROM profile WHERE is_demo = 0) = 1)
-  `).bind(
-    base64(randomBytes(32)), now, profileId,
-    record.pin_hash, record.pin_salt, record.pin_iterations, record.pin_secret,
-    record.recovery_hash, record.recovery_salt, record.recovery_iterations,
-  ).run();
-  if (result.meta.changes === 1) return;
-  if (!sameCredentials(record, await readPinRecord(db, profileId))) throw pinConflict();
-  throw new PinError(409, "admin_pin_required", "Admin PIN is required while multiple profiles exist");
+  await authenticate(db, profileId, "pin", currentPin, now, async (verified) => {
+    const result = await db.prepare(`
+      UPDATE profile SET pin_hash = NULL, pin_salt = NULL, pin_iterations = NULL, pin_secret = ?1,
+        recovery_hash = NULL, recovery_salt = NULL, recovery_iterations = NULL,
+        pin_failures = 0, pin_locked_until = NULL, updated_at = ?2
+      WHERE id = ?3 AND pin_hash IS ?4 AND pin_salt IS ?5
+        AND pin_iterations IS ?6 AND pin_secret IS ?7
+        AND recovery_hash IS ?8 AND recovery_salt IS ?9 AND recovery_iterations IS ?10
+        AND pin_failures = ?11 AND pin_locked_until IS ?12
+        AND (is_admin = 0 OR (SELECT COUNT(*) FROM profile WHERE is_demo = 0) = 1)
+    `).bind(
+      base64(randomBytes(32)), now, profileId,
+      record.pin_hash, record.pin_salt, record.pin_iterations, record.pin_secret,
+      record.recovery_hash, record.recovery_salt, record.recovery_iterations,
+      verified.pin_failures, verified.pin_locked_until,
+    ).run();
+    if (result.meta.changes === 1) return true;
+    const latest = await readPinRecord(db, profileId);
+    if (!sameCredentials(record, latest)) throw pinConflict();
+    if (verified.pin_failures !== latest.pin_failures || verified.pin_locked_until !== latest.pin_locked_until) return null;
+    throw new PinError(409, "admin_pin_required", "Admin PIN is required while multiple profiles exist");
+  }, derive, record);
 }
 
 function cookieValue(header: string | null, cookie = PIN_COOKIE): string | null {
@@ -305,7 +313,7 @@ export async function resolveSession(db: D1Database, credentials: SessionCredent
   // A rejected cookie may fall back only to its own profile (an expired owner
   // session); a stale demo or other profile's credential never lands on the owner.
   if (parsed && parsed.profileId !== only?.id) return null;
-  return only && !only.pin_hash ? only : null;
+  return only && !only.pin_hash && !only.pin_secret?.startsWith(RECOVERED_SECRET_PREFIX) ? only : null;
 }
 
 // demo_active_at and created_at are written only from the Worker clock (worker/api/demo.ts).
@@ -373,9 +381,10 @@ export async function selectProfile(db: D1Database, profileId: number, now: numb
   let record = await readPinRecord(db, profileId);
   // A demo sandbox is reachable only through the token minted for its visitor.
   if (record.is_demo) throw new PinError(404, "profile_not_found", "Profile was not found");
-  if (record.pin_hash) throw new PinError(401, "pin_required", "Profile PIN is required");
+  if (record.pin_hash || record.pin_secret?.startsWith(RECOVERED_SECRET_PREFIX)) throw new PinError(401, "pin_required", "Profile PIN or recovery session is required");
   if (!await adminCanAuthenticate(db, record)) throw new PinError(409, "admin_pin_required", "Admin PIN is required while multiple profiles exist");
   record = await ensureSessionSecret(db, record, now);
+  if (record.pin_hash || record.pin_secret?.startsWith(RECOVERED_SECRET_PREFIX)) throw new PinError(401, "pin_required", "Profile PIN or recovery session is required");
   return createSessionToken(profileId, record.pin_secret!, now);
 }
 
@@ -416,11 +425,13 @@ async function authenticate<T>(
   now: number,
   success: (record: PinRecord) => Promise<T | null>,
   derive = derivePinHash,
+  mutationRecord?: PinRecord,
 ): Promise<T> {
-  let record = await readPinRecord(db, profileId);
+  let record = mutationRecord ?? await readPinRecord(db, profileId);
   let credentials = "";
   let correct = false;
   for (;;) {
+    if (mutationRecord && !sameCredentials(mutationRecord, record)) throw pinConflict();
     if (!record.pin_hash || !record.pin_secret) throw new PinError(400, "pin_not_set", "profile PIN is not set");
     const locked = lockError(record, now);
     if (locked) throw locked;
@@ -440,6 +451,7 @@ async function authenticate<T>(
       const lockedUntil = delay ? now + delay : null;
       if (await updateFailures(db, record, failures, lockedUntil)) {
         if (lockedUntil) throw lockError({ ...record, pin_locked_until: lockedUntil }, now)!;
+        if (mutationRecord) throw new PinError(401, "invalid_current_pin", "current PIN is incorrect");
         throw new PinError(401, "invalid_pin", "PIN is incorrect");
       }
     }
@@ -482,24 +494,27 @@ export async function recoverAdminPin(
   db: D1Database,
   profileId: number,
   code: unknown,
+  pin: unknown,
   now: number,
   derive = derivePinHash,
 ): Promise<string> {
-  let secret = "";
+  if (!isPin(pin)) throw new PinError(400, "invalid_replacement_pin", "Replacement PIN must be exactly 4 digits");
+  let replacement: Awaited<ReturnType<typeof createPinCredentials>> | undefined;
   return authenticate(db, profileId, "recovery", code, now, async (record) => {
-    secret ||= `${RECOVERED_SECRET_PREFIX}${base64(randomBytes(32))}`;
+    replacement ??= await createPinCredentials(pin, derive);
     const result = await db.prepare(`
-      UPDATE profile SET pin_hash = NULL, pin_salt = NULL, pin_iterations = NULL,
-        pin_secret = ?1, recovery_hash = NULL, recovery_salt = NULL, recovery_iterations = NULL,
-        pin_failures = 0, pin_locked_until = NULL, updated_at = ?2
-      WHERE id = ?3 AND is_admin = 1 AND pin_hash = ?4 AND pin_secret = ?5
-        AND recovery_hash = ?6 AND recovery_salt = ?7 AND recovery_iterations = ?8
-        AND pin_failures = ?9 AND pin_locked_until IS ?10
+      UPDATE profile SET pin_hash = ?1, pin_salt = ?2, pin_iterations = ?3,
+        pin_secret = ?4, recovery_hash = NULL, recovery_salt = NULL, recovery_iterations = NULL,
+        pin_failures = 0, pin_locked_until = NULL, updated_at = ?5
+      WHERE id = ?6 AND is_admin = 1 AND pin_hash = ?7 AND pin_secret = ?8
+        AND recovery_hash = ?9 AND recovery_salt = ?10 AND recovery_iterations = ?11
+        AND pin_failures = ?12 AND pin_locked_until IS ?13
     `).bind(
-      secret, now, record.id, record.pin_hash, record.pin_secret,
+      replacement.hash, replacement.salt, replacement.iterations, replacement.secret,
+      now, record.id, record.pin_hash, record.pin_secret,
       record.recovery_hash, record.recovery_salt, record.recovery_iterations,
       record.pin_failures, record.pin_locked_until,
     ).run();
-    return result.meta.changes === 1 ? createSessionToken(profileId, secret, now) : null;
+    return result.meta.changes === 1 ? createSessionToken(profileId, replacement.secret, now) : null;
   }, derive);
 }

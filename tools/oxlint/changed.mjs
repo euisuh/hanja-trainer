@@ -4,7 +4,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 const git = (...args) => execFileSync("git", args, { encoding: "utf8" }).split("\n").filter(Boolean);
 const tryGit = (...args) => { try { return git(...args)[0]; } catch { return undefined; } };
 const head = tryGit("symbolic-ref", "--short", "refs/remotes/origin/HEAD") ?? "main";
-const base = tryGit("merge-base", "HEAD", head) ?? "HEAD";
+const base = process.env.LINT_BASE_SHA ?? tryGit("merge-base", "HEAD", head) ?? "HEAD";
 const files = [...git("diff", "--relative", "--name-only", "--diff-filter=ACMR", base), ...git("ls-files", "-o", "--exclude-standard")]
   .filter((f) => /\.[cm]?[jt]sx?$/.test(f) && !f.startsWith("tools/oxlint/"));
 

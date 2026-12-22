@@ -1,27 +1,30 @@
 {
   "$schema": "./node_modules/wrangler/config-schema.json",
-  "name": "hanja-trainer",
+  "name": "hanja-trainer-selfhost",
   "main": "worker/index.ts",
   "compatibility_date": "2026-08-28",
-  "compatibility_flags": ["nodejs_compat"],
-  "workers_dev": false,
-  "routes": [
-    {
-      "pattern": "hanja.uiseoya.com",
-      "custom_domain": true
-    }
+  "compatibility_flags": [
+    "nodejs_compat"
   ],
+  "workers_dev": false,
+  "preview_urls": false,
   "assets": {
     "directory": "./dist/client",
     "binding": "ASSETS",
     "not_found_handling": "single-page-application",
-    "run_worker_first": ["/api/*"]
+    "run_worker_first": [
+      "/api/*",
+      "/embed/hanja-card.js", "/datasets/*", "/mcp"
+    ]
   },
+  "ratelimits": [
+    { "name": "DICTIONARY_LIMIT", "namespace_id": "1020", "simple": { "limit": 120, "period": 60 } }
+  ],
   "d1_databases": [
     {
       "binding": "DB",
       "database_name": "hanja",
-      "database_id": "469e0815-fbeb-465b-8804-c118845b0f3d",
+      "database_id": "00000000-0000-4000-8000-000000000000",
       "migrations_dir": "migrations"
     }
   ],

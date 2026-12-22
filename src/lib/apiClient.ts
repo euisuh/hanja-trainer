@@ -30,7 +30,7 @@ export function isPermanentApiError(error: unknown): error is ApiClientError {
 
 export function retryDelayMs(error: unknown, attempt: number, random: () => number = Math.random): number | null {
   if (error instanceof DOMException && error.name === "AbortError") return null;
-  if (error instanceof ApiClientError && error.status !== 408 && error.status !== 429 && error.status < 500) return null;
+  if (error instanceof ApiClientError && (error.code === "demo_quota" || error.status !== 408 && error.status !== 429 && error.status < 500)) return null;
   if (!(error instanceof Error)) return null;
   const exponential = Math.min(300_000, 2_000 * 2 ** Math.max(0, Math.min(attempt, 20)));
   const jittered = Math.floor(exponential * (0.5 + Math.min(1, Math.max(0, random())) * 0.5));
@@ -76,7 +76,7 @@ export function validProfileResponse(value: unknown, expectedProfileId: number):
     && profile.enabledTracks.every((track) => TRACKS.some((candidate) => candidate === track));
 }
 
-function requestJson<T>(path: string, init?: RequestInit, notifyAuth = true, profileBound = true, expectedProfileId: number | null = profileBound ? activeProfileId : null): Promise<T> {
+function requestJson<T>(path: string, init?: RequestInit, notifyAuth = true, profileBound = true, expectedProfileId: number | null = profileBound ? activeProfileId : null, onResponse?: (headers: Headers, text: string) => void): Promise<T> {
   if (profileBound && profileRequestsPaused) return Promise.reject(new Error("Profile request was cancelled"));
   const controller = new AbortController();
   const headers = new Headers(init?.headers);
@@ -121,6 +121,7 @@ function requestJson<T>(path: string, init?: RequestInit, notifyAuth = true, pro
       if (notifyAuth && isAuthenticationError(error)) window.dispatchEvent(new Event(PIN_REQUIRED_EVENT));
       throw error;
     }
+    onResponse?.(response.headers, text);
     return body as T;
   })().finally(() => {
     callerSignal?.removeEventListener("abort", abort);
@@ -246,6 +247,20 @@ export const apiClient = {
     window.dispatchEvent(new Event(ONBOARDING_COMPLETED_EVENT));
     return result;
   },
+  exportLearningData: async () => {
+    let json = "";
+    let restoreLimitExceeded = false;
+    await requestJson("/api/export", undefined, true, true, activeProfileId, (headers, text) => {
+      json = text;
+      restoreLimitExceeded = headers.get("x-hanja-backup-warning") === "restore-limit-exceeded";
+    });
+    return { json, restoreLimitExceeded };
+  },
+  importLearningData: async (file: File) => {
+    await requestJson<{ imported: true }>("/api/import", { method: "POST", headers: { "content-type": "application/json" }, body: file });
+    window.dispatchEvent(new Event(SETTINGS_UPDATED_EVENT));
+    window.dispatchEvent(new Event(PROFILE_UPDATED_EVENT));
+  },
   stats: (signal?: AbortSignal) => requestJson<StatsResponse>("/api/stats", { signal }),
   onboardingState: (signal?: AbortSignal, notifyAuth = true) => requestJson<OnboardingStateResponse>("/api/onboarding-state", { signal }, notifyAuth),
   clientConfig: (signal?: AbortSignal) => requestJson<unknown>("/api/client-config", { signal }, false, false),
@@ -265,7 +280,7 @@ export const apiClient = {
   },
   pinState: (signal?: AbortSignal) => requestJson<PinStateResponse>("/api/pin/state", { signal }, true, false),
   unlockPin: async (profileId: number, pin: string) => keepSessionToken(await requestJson<{ unlocked: true; recoveryCode?: string; sessionToken?: string }>("/api/pin/unlock", { method: "POST", headers: credentialHeaders(), body: JSON.stringify({ profileId, pin }) }, true, false)),
-  recoverPin: async (profileId: number, code: string) => keepSessionToken(await requestJson<{ recovered: true; sessionToken?: string }>("/api/pin/recover", { method: "POST", headers: credentialHeaders(), body: JSON.stringify({ profileId, code }) }, true, false)),
+  recoverPin: async (profileId: number, code: string, pin: string) => keepSessionToken(await requestJson<{ recovered: true; sessionToken?: string }>("/api/pin/recover", { method: "POST", headers: credentialHeaders(), body: JSON.stringify({ profileId, code, pin }) }, true, false)),
   setPin: (pin: string, currentPin?: string) => requestJson<{ enabled: true; recoveryCode?: string }>("/api/pin", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ pin, ...(currentPin ? { currentPin } : {}) }) }),
   removePin: (currentPin: string) => requestJson<{ enabled: false }>("/api/pin", { method: "DELETE", headers: { "content-type": "application/json" }, body: JSON.stringify({ currentPin }) }),
 };
