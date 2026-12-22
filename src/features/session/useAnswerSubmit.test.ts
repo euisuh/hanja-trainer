@@ -201,29 +201,37 @@ describe("durable pending reviews", () => {
     fresh.resetAnswerSubmitForTests();
   });
 
-  it.each(["not json", '{"a":1}'])("preserves invalid stored data for export: %s", async (stored) => {
-    vi.stubGlobal("localStorage", localStorageStub(stored));
+  it.each([
+    ["not json", "not json", "invalid_stored_json"],
+    ['{"a":1}', { a: 1 }, "invalid_stored_queue"],
+  ])("quarantines invalid legacy data without exposing it to a profile: %s", async (stored, raw, errorCode) => {
+    const storage = localStorageStub(stored);
+    vi.stubGlobal("localStorage", storage);
     vi.resetModules();
     const fresh = await import("./useAnswerSubmit");
 
     expect(fresh.pendingReviewCount(1)).toBe(0);
-    expect(fresh.reviewSyncStatus(1).rejectedCount).toBe(1);
-    expect(JSON.parse(fresh.exportRejectedReviews(1))).toEqual([
-      expect.objectContaining({ errorCode: expect.stringMatching(/^invalid_stored_/) }),
-    ]);
+    expect(fresh.reviewSyncStatus(1).rejectedCount).toBe(0);
+    expect(JSON.parse(fresh.exportRejectedReviews(1))).toEqual([]);
+    fresh.discardRejectedReviews(1);
+    expect(storage.getItem(storageKey)).toBeNull();
+    expect(storedValues(storage, `${storageKey}:rejected:`)).toEqual([{ profileId: null, raw, errorCode }]);
     fresh.resetAnswerSubmitForTests();
   });
 
-  it("discards a malformed per-entry rejection", async () => {
+  it("discards a profile's rejection while preserving a malformed unowned entry", async () => {
     const storage = localStorageStub();
     const key = `${storageKey}:rejected:malformed`;
     storage.setItem(key, "null");
+    const ownedKey = `${storageKey}:rejected:owned`;
+    storage.setItem(ownedKey, JSON.stringify({ profileId: 1, raw: null, errorCode: "invalid_stored_rejection" }));
     vi.stubGlobal("localStorage", storage);
     vi.resetModules();
     const fresh = await import("./useAnswerSubmit");
 
     expect(() => fresh.discardRejectedReviews(1)).not.toThrow();
-    expect(storage.getItem(key)).toBeNull();
+    expect(storage.getItem(key)).toBe("null");
+    expect(storage.getItem(ownedKey)).toBeNull();
     fresh.resetAnswerSubmitForTests();
   });
 

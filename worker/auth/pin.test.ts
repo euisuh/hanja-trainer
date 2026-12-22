@@ -110,7 +110,10 @@ describe("device PIN", () => {
     const changedCookie = cookie(changed);
     const beforeFailedRemoval = await readPinRecord(fixture.env.DB, 1);
     expect((await routeApiRequest(request("/api/pin", "DELETE", { currentPin: "9999" }, changedCookie), fixture.env)).status).toBe(401);
-    expect(await readPinRecord(fixture.env.DB, 1)).toEqual(beforeFailedRemoval);
+    expect(await readPinRecord(fixture.env.DB, 1)).toEqual({
+      ...beforeFailedRemoval,
+      pin_failures: beforeFailedRemoval.pin_failures + 1,
+    });
     expect((await routeApiRequest(request("/api/pin", "DELETE", { currentPin: "5678" }, changedCookie), fixture.env)).status).toBe(200);
     const removed = await readPinRecord(fixture.env.DB, 1);
     expect(removed).toMatchObject({ pin_hash: null, pin_salt: null, pin_iterations: null, pin_failures: 0, pin_locked_until: null });
