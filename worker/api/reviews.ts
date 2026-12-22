@@ -3,6 +3,7 @@ import type { DueReviewsResponse, SubmitReviewRequest, SubmitReviewResponse } fr
 import { parseReviewRequest as parseReviewShape } from "../../shared/review";
 import { TRACKS, type Track } from "../../shared/types";
 import { getState, prepareAppendLog, prepareUpsertState } from "../db/reviews";
+import { isScheduleConflict, SCHEDULE_ATTEMPTS, ScheduleConflict } from "../db/scheduleConflict";
 
 const DAY_MS = 86_400_000;
 const MAX_FUTURE_ANSWER_MS = 5 * 60_000;
@@ -82,20 +83,21 @@ export async function submitReview(db: D1Database, profileId: number, input: Sub
   }
 
   const grade = gradeFromReview(input.correct, input.skipped, input.elapsedMs);
-  const scheduled = await Promise.all(characters.map(async (character) => {
-    const state = input.mode === "placement" ? initialState(eventTime) : await getState(db, profileId, character.id, input.track) ?? initialState(eventTime);
-    const scheduleTime = new Date(Math.max(eventTime.getTime(), state.lastReview?.getTime() ?? eventTime.getTime()));
-    return schedule(state, grade, scheduleTime);
-  }));
-  const primary = scheduled[0];
-  const response = input.mode === "placement"
-    ? responseFor(now, 0, 0, 0)
-    : responseFor(primary.next.due, primary.next.scheduledDays, primary.next.stability, primary.next.difficulty);
-  const statements = [
-    ...characters.flatMap((character, index) => [
-      ...(input.mode === "placement" ? [] : [prepareUpsertState(db, profileId, character.id, input.track, scheduled[index].next)]),
-      prepareAppendLog(db, profileId, {
-        ...scheduled[index].log,
+  for (let tries = 0; tries < SCHEDULE_ATTEMPTS; tries += 1) {
+    const scheduled = await Promise.all(characters.map(async (character) => {
+      const current = input.mode === "placement" ? null : await getState(db, profileId, character.id, input.track);
+      const state = current ?? initialState(eventTime);
+      const scheduleTime = new Date(Math.max(eventTime.getTime(), state.lastReview?.getTime() ?? eventTime.getTime()));
+      return { ...schedule(state, grade, scheduleTime), expectedReps: current?.reps ?? -1 };
+    }));
+    const primary = scheduled[0];
+    const response = input.mode === "placement"
+      ? responseFor(now, 0, 0, 0)
+      : responseFor(primary.next.due, primary.next.scheduledDays, primary.next.stability, primary.next.difficulty);
+    const statements = characters.flatMap((character, index) => {
+      const { next, log, expectedReps } = scheduled[index];
+      const append = prepareAppendLog(db, profileId, {
+        ...log,
         answeredAt: eventTime,
         characterId: character.id,
         track: input.track,
@@ -105,19 +107,23 @@ export async function submitReview(db: D1Database, profileId: number, input: Sub
         mode: input.mode,
         sessionId: input.sessionId,
         cardIndex: input.cardIndex,
-      }),
-    ]),
-    db.prepare("INSERT INTO review_submissions (profile_id, session_id, card_index, response_json) VALUES (?1, ?2, ?3, ?4)")
-      .bind(profileId, input.sessionId, input.cardIndex, JSON.stringify(response)),
-  ];
-  try {
-    await db.batch(statements);
-  } catch (error) {
-    const duplicate = await existingSubmission(db, profileId, input);
-    if (duplicate) return duplicate;
-    throw error;
+      });
+      if (input.mode === "placement") return [append];
+      return [prepareUpsertState(db, profileId, character.id, input.track, next, expectedReps), append];
+    });
+    statements.push(db.prepare("INSERT INTO review_submissions (profile_id, session_id, card_index, response_json) VALUES (?1, ?2, ?3, ?4)")
+      .bind(profileId, input.sessionId, input.cardIndex, JSON.stringify(response)));
+    try {
+      await db.batch(statements);
+    } catch (error) {
+      const duplicate = await existingSubmission(db, profileId, input);
+      if (duplicate) return duplicate;
+      if (isScheduleConflict(error)) continue;
+      throw error;
+    }
+    return response;
   }
-  return response;
+  throw new ScheduleConflict();
 }
 
 export async function submitReviewBatch(db: D1Database, profileId: number, inputs: SubmitReviewRequest[], now = new Date()): Promise<SubmitReviewResponse[]> {

@@ -2,9 +2,9 @@
 
 ```sh
 npx wrangler whoami
-npx wrangler d1 migrations apply hanja --remote
-npm run seed:remote
-npm run deploy
+npx wrangler d1 migrations apply DB --remote --config wrangler.production.jsonc
+npm run seed:remote -- --config=wrangler.production.jsonc
+npm run deploy -- --config wrangler.production.jsonc
 curl -i https://hanja.uiseoya.com/api/health
 curl -i https://hanja.uiseoya.com/detail/%E4%B8%80
 ```
@@ -39,7 +39,7 @@ router does not expose that route.
 
 1. Enable R2 in the Cloudflare dashboard.
 2. Create the bound bucket: `npx wrangler r2 bucket create hanja-audio`.
-3. Deploy the Worker and empty audio route: `npm run deploy`.
+3. Deploy the Worker and empty audio route with the production deploy command above.
 4. Configure Google ADC with a quota project, or set
    `GOOGLE_CLOUD_ACCESS_TOKEN` and `GOOGLE_CLOUD_PROJECT`.
 5. Only if an operator later enables Access for the audio path, set
@@ -52,3 +52,31 @@ route, which runs before profile-session middleware, and synthesize only missing
 character keys. `--force` skips those checks; use it only when every selected
 clip must be regenerated.
 
+
+## Deploy your own
+
+From a fork, install dependencies and create resources in your Cloudflare account.
+
+```sh
+npm ci
+npx wrangler login
+npx wrangler d1 create hanja
+npx wrangler r2 bucket create hanja-audio
+```
+
+In `wrangler.jsonc`, replace the placeholder D1 ID with the new database ID.
+Match the database and bucket names to the resources you created. Keep the
+binding names `DB` and `AUDIO`. Enable your account's `workers.dev` subdomain
+and deploy with the default config.
+
+```sh
+npx wrangler d1 migrations apply DB --remote
+npm run seed:remote
+npm run deploy
+```
+
+Use the deployment URL to verify the SPA and `/api/profiles`. For a native
+build, set `VITE_API_ORIGIN` to that URL before running `npm run build:mobile`.
+
+For existing local D1 data created before the config split, retain its original
+database ID in your local config. Wrangler keys local state by D1 ID.

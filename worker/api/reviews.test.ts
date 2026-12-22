@@ -4,6 +4,7 @@ import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { afterEach, describe, expect, it } from "vitest";
 import type { CharacterDetailResponse, CreateSessionRequest, DueReviewsResponse, ProfileResponse, StartSessionResponse, SubmitConversationAttemptRequest, SubmitReviewRequest, SubmitReviewResponse } from "../../shared/api";
 import { emitSeedSql, parseSeed } from "../../scripts/seed";
+import { ScheduleConflict } from "../db/scheduleConflict";
 import { applyMigrations } from "../test/schema";
 import { getStats } from "./stats";
 import { createSession } from "./sessions";
@@ -109,6 +110,56 @@ describe("review and session API", () => {
     const detail = await routeApiRequest(new Request("https://test/api/characters/%E9%87%91"), fixture.env);
     const payload = await detail.json() as CharacterDetailResponse;
     expect(payload.tracks.find((track) => track.track === "kr")?.review_state).toMatchObject({ total_count: 1, correct_count: 1 });
+  });
+
+  it("advances both distinct concurrent reviews for the same character", async () => {
+    const fixture = setup(); databases.push(fixture.sqlite);
+    const input: SubmitReviewRequest = { sessionId: "first", cardIndex: 0, characterKey: "金", track: "kr", correct: true, skipped: false, elapsedMs: 1000, mode: "review" };
+    const now = new Date("2026-09-08T00:00:00Z");
+    await Promise.all([
+      submitReview(fixture.env.DB, 1, input, now),
+      submitReview(fixture.env.DB, 1, { ...input, sessionId: "second" }, now),
+    ]);
+    expect(fixture.sqlite.prepare("SELECT reps, total_count FROM review_states").get()).toEqual({ reps: 2, total_count: 2 });
+    expect(fixture.sqlite.prepare("SELECT COUNT(*) AS count FROM review_log").get()).toEqual({ count: 2 });
+  });
+
+  it("exposes multilingual dictionary entries without a profile session", async () => {
+    const fixture = setup(); databases.push(fixture.sqlite);
+    fixture.sqlite.prepare("UPDATE profile SET pin_hash = 'locked' WHERE id = 1").run();
+    const request = new Request("https://test/api/v1/characters/%E4%B8%80", { headers: { origin: "https://dictionary.example" } });
+    const response = await routeApiRequest(request, fixture.env);
+    expect(response.status).toBe(200);
+    expect(response.headers.get("access-control-allow-origin")).toBe("*");
+    const body = await response.json();
+    expect(body).toMatchObject({ key: "一", tracks: expect.arrayContaining([{ track: "kr" }, { track: "jp" }, { track: "cn" }].map((track) => expect.objectContaining(track))) });
+    expect(body).not.toHaveProperty("review_state");
+    expect((await routeApiRequest(new Request("https://test/api/characters/%E4%B8%80"), fixture.env)).status).toBe(401);
+  });
+
+  it("exports only the selected profile's learning data and excludes credentials", async () => {
+    const fixture = setup(); databases.push(fixture.sqlite);
+    const now = new Date("2026-09-08T00:00:00Z");
+    const guestId = Number(fixture.sqlite.prepare("INSERT INTO profile (name, is_demo) VALUES ('private-guest', 1)").run().lastInsertRowid);
+    const review: SubmitReviewRequest = { sessionId: "owner-review", cardIndex: 0, characterKey: "金", track: "kr", correct: true, skipped: false, elapsedMs: 1000, mode: "review" };
+    await submitReview(fixture.env.DB, 1, review, now);
+    await submitReview(fixture.env.DB, guestId, { ...review, sessionId: "private-guest-review" }, now);
+    await createSession(fixture.env.DB, 1, {
+      mode: "review", startedAt: now.toISOString(), endedAt: now.toISOString(),
+      answered: 1, correct: 1, skipped: 0, bestCombo: 1, xp: 10,
+    }, now);
+    const response = await routeApiRequest(new Request("https://test/api/export"), fixture.env);
+    expect(response.status).toBe(200);
+    expect(response.headers.get("cache-control")).toBe("private, no-store");
+    const body = await response.text();
+    expect(body).not.toContain("private-guest");
+    expect(body).not.toMatch(/pin_|recovery_|secret/u);
+    expect(JSON.parse(body)).toMatchObject({
+      schemaVersion: 1, profile: { id: 1 }, cards: [{ character_key: "金", reps: 1 }],
+      reviews: [{ session_id: "owner-review" }], sessions: [{ mode: "review" }],
+    });
+    fixture.sqlite.prepare("UPDATE profile SET pin_hash = 'locked' WHERE id = 1").run();
+    expect((await routeApiRequest(new Request("https://test/api/export"), fixture.env)).status).toBe(401);
   });
 
   it("persists identical Good schedules regardless of answer speed across batch replay", async () => {
@@ -535,6 +586,25 @@ describe("conversation attempts", () => {
 
     expect(fixture.sqlite.prepare("SELECT reps FROM conv_chunk_states WHERE chunk_id = ?").get(chunkId)).toEqual({ reps: 3 });
     expect(fixture.sqlite.prepare("SELECT COUNT(*) AS count FROM conv_attempts").get()).toEqual({ count: 1 });
+  });
+
+  it("rolls back the attempt on repeated conflicts and accepts an outbox retry", async () => {
+    const fixture = setup(); databases.push(fixture.sqlite);
+    const { chunkId } = conversationChunk(fixture.sqlite);
+    const input = { clientAttemptId: "repeated-conflict", chunkId, role: "say", grade: "good", answeredAt: 1_800_000_000_000 } satisfies SubmitConversationAttemptRequest;
+    const now = new Date(1_800_000_000_100);
+    await submitConversationAttemptBatch(fixture.env.DB, 1, [{ ...input, clientAttemptId: "first" }], now);
+    const database = fixture.env.DB;
+    const racingDb = Object.create(database) as D1Database;
+    racingDb.batch = async <T>(statements: D1PreparedStatement[]) => {
+      fixture.sqlite.prepare("UPDATE conv_chunk_states SET reps = reps + 1 WHERE chunk_id = ?").run(chunkId);
+      return database.batch<T>(statements);
+    };
+    await expect(submitConversationAttemptBatch(racingDb, 1, [input], now)).rejects.toThrow(ScheduleConflict);
+    expect(fixture.sqlite.prepare("SELECT COUNT(*) AS count FROM conv_attempts WHERE client_attempt_id = ?").get(input.clientAttemptId)).toEqual({ count: 0 });
+    await submitConversationAttemptBatch(database, 1, [input], now);
+    expect(fixture.sqlite.prepare("SELECT reps FROM conv_chunk_states WHERE chunk_id = ?").get(chunkId)).toEqual({ reps: 4 });
+    expect(fixture.sqlite.prepare("SELECT COUNT(*) AS count FROM conv_attempts WHERE client_attempt_id = ?").get(input.clientAttemptId)).toEqual({ count: 1 });
   });
 
   it("rejects oversized batches before writing conversation attempts", async () => {

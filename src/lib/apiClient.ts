@@ -246,6 +246,7 @@ export const apiClient = {
     window.dispatchEvent(new Event(ONBOARDING_COMPLETED_EVENT));
     return result;
   },
+  exportLearningData: () => requestJson<unknown>("/api/export"),
   stats: (signal?: AbortSignal) => requestJson<StatsResponse>("/api/stats", { signal }),
   onboardingState: (signal?: AbortSignal, notifyAuth = true) => requestJson<OnboardingStateResponse>("/api/onboarding-state", { signal }, notifyAuth),
   clientConfig: (signal?: AbortSignal) => requestJson<unknown>("/api/client-config", { signal }, false, false),

@@ -3,6 +3,7 @@ export type RecognitionResult = { status: "ok"; transcript: string } | { status:
 type RecognitionAlternative = { transcript: string };
 type RecognitionEvent = { results: ArrayLike<ArrayLike<RecognitionAlternative>> };
 type Recognizer = {
+  processLocally?: boolean;
   lang: string;
   interimResults: boolean;
   maxAlternatives: number;
@@ -25,19 +26,20 @@ function constructor(): RecognizerConstructor | undefined {
   return scope.SpeechRecognition ?? scope.webkitSpeechRecognition;
 }
 
-export function recognitionSupported(): boolean {
-  return constructor() !== undefined;
-}
-
 export type ActiveRecognition = { stop: () => void; abort: () => void };
 
-// On-device/browser recognition: no backend, nothing stored. Returns null where the API is missing (Firefox, some WebViews).
+// Use only browser recognition that can guarantee on-device processing.
 // onDone fires once, with the transcript or a quiet failure; never throws.
 export function startRecognition(lang: string, onDone: (result: RecognitionResult) => void): ActiveRecognition | null {
   const Constructor = constructor();
   if (!Constructor) return null;
   let recognizer: Recognizer;
-  try { recognizer = new Constructor(); } catch { return null; }
+  try {
+    recognizer = new Constructor();
+    if (!("processLocally" in recognizer)) return null;
+    recognizer.processLocally = true;
+    if (recognizer.processLocally !== true) return null;
+  } catch { return null; }
   let transcript = "";
   let failure: "denied" | "error" | null = null;
   let finished = false;

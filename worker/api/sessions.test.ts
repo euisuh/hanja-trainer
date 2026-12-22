@@ -72,6 +72,11 @@ const ranges = [
 ] as const;
 
 describe("timezone offset periods", () => {
+  it("bounds timezone SQL even for legacy dates several millennia apart", () => {
+    const sql = activityDaySql("America/Los_Angeles", -8_640_000_000_000_000, 8_640_000_000_000_000);
+    expect(sql.review.match(/WHEN/g)?.length).toBeLessThan(100);
+  });
+
   it("caches yearly transitions after the first calculation", async () => {
     vi.resetModules();
     const formatToParts = vi.spyOn(Intl.DateTimeFormat.prototype, "formatToParts");

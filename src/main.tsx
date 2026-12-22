@@ -23,3 +23,7 @@ async function main() {
 }
 
 void main();
+
+if (import.meta.env.PROD && !import.meta.env.VITE_API_ORIGIN && "serviceWorker" in navigator) {
+  void navigator.serviceWorker.register("/sw.js").catch(() => console.warn("Could not install the offline app shell."));
+}

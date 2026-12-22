@@ -23,11 +23,12 @@ class FakeRecorder {
   stop() { this.state = "inactive"; this.ondataavailable?.({ data: new Blob(["x"]) }); this.onstop?.(); }
 }
 class FakeRecognition {
+  processLocally = false;
   lang = ""; interimResults = false; maxAlternatives = 1;
   onresult: ((event: { results: Array<Array<{ transcript: string }>> }) => void) | null = null;
   onerror: ((event: { error: string }) => void) | null = null;
   onend: (() => void) | null = null;
-  start() { /* waits for stop */ }
+  start() { expect(this.processLocally).toBe(true); }
   stop() { this.onresult?.({ results: [[{ transcript: spokenText }]] }); this.onend?.(); }
   abort() { /* no result */ }
 }
@@ -94,6 +95,14 @@ describe("shadowing flow", () => {
     await press("비슷해요");
     await press("이 평가로 다음");
     expect(onRate).toHaveBeenCalledExactlyOnceWith("hard");
+  });
+
+  it("never starts a recognizer that cannot require local processing", async () => {
+    const start = vi.fn();
+    vi.stubGlobal("SpeechRecognition", class { start = start; });
+    await openShadow(vi.fn());
+    expect(start).not.toHaveBeenCalled();
+    expect(host.textContent).toContain("자동 비교를 쓸 수 없습니다");
   });
 
   it("degrades to self-grade when SpeechRecognition is missing", async () => {

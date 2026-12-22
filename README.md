@@ -23,8 +23,9 @@ work through situation scenes (ordering at a cafe, asking someone to repeat),
 say each line from a Korean cue, and shadow it. Talk sentences are
 Tatoeba-sourced; a small number of staff lines are authored for this app and
 labeled "authored for this app" on the card. Speech feedback runs in the
-browser (recording and recognition stay on the device) and stores nothing; it
-compares what was heard with the line and does not score pronunciation.
+browser. Recordings stay on the device. Automatic comparison requires local
+recognition and an installed language pack. Self-grading is available when
+automatic comparison is unavailable.
 
 ## Screenshots
 
@@ -118,6 +119,12 @@ stubbed so the shadowing panel can be captured headlessly.
 Code is MIT (`LICENSE`). Data keeps its source licenses: see `NOTICE` and
 `data/SOURCES.md`.
 
+## Public CJK data
+
+The web build publishes `/datasets/cjk-v1.json` with characters, variants,
+readings, compounds, sentences, and source attribution. Look up an individual
+character through the [public API](docs/openapi.yaml).
+
 ## Development
 
 ```sh
@@ -130,63 +137,30 @@ npm run dev
 `npm run dev` builds the SPA, then starts `wrangler dev`. The SPA and API share
 one origin; verify the Worker with `curl http://localhost:8787/api/health`.
 
-### Profile list privacy and guest accounts
+### Profile privacy and progress
 
-`GET /api/profiles` returns real profile names only to a caller that holds a
-real session, carries the `hanja_device` cookie (set by a successful PIN unlock
-or recovery in that browser, 400 days, rotated with the PIN), or when the only
-profile has no PIN. Everyone else, guests included, gets one nameless
-admin entry (`관리자`) so the owner can still unlock on a new device; family
-members on a new device appear after the admin unlocks there once. Native
-clients get no device cookie, so after their token expires they also see only
-the admin entry. The same trust (real session, device cookie, or the flag
-below) is required to select a PIN-less non-admin profile, so a hidden profile
-cannot be entered by guessing its id (`403 device_not_trusted`).
+Profile names are visible to signed-in or trusted devices. Guest profiles expire
+after seven days of inactivity. Export your learning data from Settings before
+the guest profile expires. See [operations](docs/operations.md#profile-list-privacy-and-guest-accounts).
 
-The lone PIN-less profile still signs in automatically without a device
-cookie. That setup is public by design (see "Optional profile PIN"): nothing
-else exists to protect, and gating it would lock a PIN-less owner out with no
-way to earn the cookie. Set an admin PIN before exposing the site. A rejected
-session cookie never falls back to it unless the cookie was for that same
-profile, so an expired guest cookie gets `401` and is cleared.
+### Install the web app
 
-To list every profile anonymously, as before, start the Worker
-with `--var ALLOW_PROFILE_LIST:true` (e2e does) or set it in `vars`; it defaults
-to off.
-
-Visitors can continue as a guest: "Continue as guest" on the landing page, the
-"게스트" tile in the profile picker, or "게스트로 둘러보기" on the unlock screen.
-Each calls `POST /api/demo/session`. Every guest gets a private profile named
-`게스트` (`is_demo = 1`, no PIN, onboarded, Japanese track only). Guests never
-share an account, never see each other, and never see real profiles.
-
-- A guest session lasts 7 days after the last activity, and never more than
-  30 days after creation. Every guest request atomically checks and moves the
-  server-owned `demo_active_at` (migration 0034, written only from the Worker
-  clock, never from client data or `updated_at`) and renews the cookie to
-  expire at the same moment. An expired guest is rejected and then deleted,
-  with its data, by the next guest create.
-- Calling the endpoint again from a browser that still holds a valid guest
-  session resumes that same profile and its progress; otherwise it creates a
-  new one.
-- Limits: 5 creates per client IP per hour (hashed `CF-Connecting-IP`), 200
-  live guest profiles, 2,000 writes per guest profile.
-- Guests cannot change a PIN, manage profiles, or be selected by id. Guest rows
-  do not count toward the five-profile limit. Settings shows guests a notice
-  that progress stays on this browser for 7 days, with a link to sign in, which
-  ends the guest session.
+Use your browser’s install or Add to Home Screen option. After the first online
+visit, the app shell can reload offline. Loading profiles, fetching new cards,
+and syncing queued answers require a connection.
 
 ## Mobile (Capacitor)
 
 `android/` and `ios/` wrap the same SPA; see `docs/mobile-roadmap.md`. The app
-talks to the deployed Worker at `https://hanja.uiseoya.com`, so native sign-in
-needs a Worker that includes bearer tokens and Capacitor CORS.
+talks to the Worker specified by `VITE_API_ORIGIN`. Native sign-in needs a
+Worker that includes bearer tokens and Capacitor CORS.
 
 Requirements: Node 22+, Xcode for iOS, Android Studio with JDK 21 for Android.
 
 ```sh
-npm run ios       # builds with VITE_API_ORIGIN, syncs, opens Xcode
-npm run android   # builds with VITE_API_ORIGIN, syncs, opens Android Studio
+export VITE_API_ORIGIN=https://hanja.uiseoya.com
+npm run ios       # builds, syncs, opens Xcode
+npm run android   # builds, syncs, opens Android Studio
 ```
 
 `npm run build:mobile` only builds and runs `cap sync`. Rerun it after every web
@@ -209,8 +183,8 @@ Capacitor Preferences and restore missing localStorage entries before loading
 the app. Existing local values win, and entries from older builds are backed
 up at startup. Web builds keep localStorage only. The mirror is asynchronous:
 an abrupt process kill before a write finishes, or a native storage failure,
-can leave only the localStorage copy. This does not provide offline card
-downloads or persist the sign-in token (tracked separately in #288).
+can leave only the localStorage copy. Native sign-in tokens are stored separately in app-sandboxed Capacitor
+Preferences and expire within two hours.
 
 ## Checks and build
 
@@ -234,4 +208,6 @@ screenshots are written under `test-results/`.
 Runbooks live in `docs/`:
 
 - [`docs/operations.md`](docs/operations.md): D1 migrations, query diagnostics, offline review times, optional profile PIN.
-- [`docs/deploy.md`](docs/deploy.md): deploy steps and cached reading audio.
+- [`docs/deploy.md`](docs/deploy.md) covers self-hosting and reading audio.
+- [`docs/learning-evidence.md`](docs/learning-evidence.md) covers the research behind the study design.
+- [`docs/talk-mode.md`](docs/talk-mode.md) documents Talk mode.

@@ -25,7 +25,7 @@
     "audio:generate": "tsx scripts/generate-audio.ts --remote data/characters/*.json",
     "audio:generate:conv": "tsx scripts/generate-audio.ts --conversation --remote data/conversation/unit-*.json",
     "deploy": "npm run build && wrangler deploy",
-    "build:mobile": "VITE_API_ORIGIN=https://hanja.uiseoya.com vite build && cap sync",
+    "build:mobile": "vite build --mode mobile && cap sync",
     "android": "npm run build:mobile && cap open android",
     "ios": "npm run build:mobile && cap open ios",
     "lint:slop": "NODE_NO_WARNINGS=1 oxlint -c oxlint.config.ts",

@@ -383,6 +383,7 @@ export function emitConversationSeedSql(document: SeedConversationDocument): str
 async function main(): Promise<void> {
   const args = process.argv.slice(2);
   const mode = args.includes("--remote") ? "--remote" : "--local";
+  const config = args.find((arg) => arg.startsWith("--config="));
   const files = args.filter((arg) => !arg.startsWith("--"));
   const paths = files.length > 0 ? files : ["data/characters.sample.json"];
   const documents = await Promise.all(paths.map(async (path) => {
@@ -397,7 +398,7 @@ async function main(): Promise<void> {
   const sqlPath = join(directory, "seed.sql");
   try {
     await writeFile(sqlPath, documents.join("\n"));
-    const result = spawnSync(process.platform === "win32" ? "npx.cmd" : "npx", ["wrangler", "d1", "execute", "hanja", mode, "--file", sqlPath], { stdio: "inherit" });
+    const result = spawnSync(process.platform === "win32" ? "npx.cmd" : "npx", ["wrangler", "d1", "execute", "DB", mode, "--file", sqlPath, ...(config ? [config] : [])], { stdio: "inherit" });
     if (result.error) throw result.error;
     if (result.status !== 0) throw new Error(`wrangler exited with status ${result.status}`);
   } finally {

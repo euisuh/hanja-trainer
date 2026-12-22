@@ -9,6 +9,7 @@ import { TrackToggles } from "../features/settings/TrackToggles";
 import { ProfileSettings } from "../features/settings/ProfileSettings";
 import { useSettings } from "../features/settings/useSettings";
 import { PinSettings } from "../features/pin/PinSettings";
+import { apiClient } from "../lib/apiClient";
 import { trackThemes } from "../features/tracks/trackTheme";
 import type { Track } from "../../shared/types";
 import "../features/pin/pin.css";
@@ -18,6 +19,30 @@ export function SettingsScreen() {
   const navigate = useNavigate();
   const settings = useSettings();
   const [retestError, setRetestError] = useState("");
+  const [exporting, setExporting] = useState(false);
+  const [exportError, setExportError] = useState(false);
+  async function downloadLearningData() {
+    setExporting(true);
+    setExportError(false);
+    try {
+      const data = await apiClient.exportLearningData();
+      const file = new File([JSON.stringify(data, null, 2)], "hanja-progress.json", { type: "application/json" });
+      if (navigator.canShare?.({ files: [file] })) {
+        await navigator.share({ files: [file] });
+      } else {
+        const url = URL.createObjectURL(file);
+        const link = document.createElement("a");
+        link.href = url;
+        link.download = file.name;
+        link.click();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+      }
+    } catch (error) {
+      if (!(error instanceof DOMException && error.name === "AbortError")) setExportError(true);
+    } finally {
+      setExporting(false);
+    }
+  }
   async function startRetest(track: Track) {
     try {
       await settings.flush();
@@ -57,6 +82,8 @@ export function SettingsScreen() {
               <p>커리큘럼별 시작 레벨만 새 결과로 갱신합니다.</p>
               {retestError && <p role="alert">{retestError}</p>}
             </section>
+            <button className="settings-about-link" disabled={exporting} onClick={() => void downloadLearningData()} type="button">{exporting ? "학습 기록 준비 중…" : "학습 기록 내보내기"}</button>
+            {exportError && <p role="alert">학습 기록을 내보내지 못했습니다. 다시 시도해 주세요.</p>}
             <PinSettings />
             {settings.isAdmin && <ProfileSettings />}
             <button className="settings-about-link" onClick={() => navigate("/about")} type="button">이 앱에 대해</button>

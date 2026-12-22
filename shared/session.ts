@@ -1,17 +1,20 @@
 import type { CreateSessionRequest } from "./api";
 
+export const MIN_SESSION_TIMESTAMP = Date.UTC(2020, 0, 1);
+export const MAX_SESSION_CLOCK_SKEW_MS = 5 * 60_000;
+
 function record(value: unknown): Record<string, unknown> | null {
   return typeof value === "object" && value !== null && !Array.isArray(value) ? value as Record<string, unknown> : null;
 }
 
-export function parseSessionRequest(value: unknown): CreateSessionRequest | null {
+export function parseSessionRequest(value: unknown, now = Date.now()): CreateSessionRequest | null {
   const body = record(value);
   if (!body || (body.mode !== "lesson" && body.mode !== "review" && body.mode !== "level-review" && body.mode !== "placement")) return null;
   if (body.sessionId !== undefined && (typeof body.sessionId !== "string" || body.sessionId.length < 1 || body.sessionId.length > 128)) return null;
   if (typeof body.startedAt !== "string" || typeof body.endedAt !== "string") return null;
   const started = Date.parse(body.startedAt);
   const ended = Date.parse(body.endedAt);
-  if (!Number.isFinite(started) || !Number.isFinite(ended) || ended < started) return null;
+  if (!Number.isFinite(started) || !Number.isFinite(ended) || started < MIN_SESSION_TIMESTAMP || ended < started || ended > now + MAX_SESSION_CLOCK_SKEW_MS) return null;
   for (const field of ["answered", "correct", "skipped", "bestCombo", "xp"] as const) {
     if (!Number.isInteger(body[field]) || (body[field] as number) < 0) return null;
   }

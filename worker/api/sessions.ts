@@ -102,10 +102,13 @@ function transitionsForYear(timezone: string, year: number): OffsetPeriod[] {
   return periods;
 }
 
-export function offsetPeriods(timezone: string, minAt: number | null, maxAt: number | null): OffsetPeriod[] {
+export function offsetPeriods(timezone: string, minAt: number | null, maxAt: number | null, now = Date.now()): OffsetPeriod[] {
   if (minAt === null || maxAt === null) return [{ offset: 0 }];
-  const start = Math.floor(minAt / DAY_MS) * DAY_MS - DAY_MS;
-  const end = Math.ceil(maxAt / DAY_MS) * DAY_MS + DAY_MS;
+  // Clamp legacy session and review dates before generating timezone SQL.
+  const earliest = Date.UTC(2010, 0, 1);
+  const latest = now + DAY_MS;
+  const start = Math.floor(Math.min(Math.max(minAt, earliest), latest) / DAY_MS) * DAY_MS - DAY_MS;
+  const end = Math.ceil(Math.max(Math.min(maxAt, latest), earliest) / DAY_MS) * DAY_MS + DAY_MS;
   const periods: OffsetPeriod[] = [];
   const firstYear = new Date(start).getUTCFullYear();
   const lastYear = new Date(end).getUTCFullYear();

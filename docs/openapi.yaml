@@ -1,0 +1,82 @@
+openapi: 3.1.0
+info:
+  title: Hanja Trainer CJK Dictionary
+  version: 1.0.0
+  description: >
+    Public curriculum dictionary. The bulk snapshot is served at
+    /datasets/cjk-v1.json and includes compounds and collection-wide source notices.
+    Data retains the licenses listed in data/SOURCES.md.
+paths:
+  /api/v1/characters/{key}:
+    get:
+      summary: Look up a canonical character key
+      description: URL-encode the canonical key from the bulk snapshot. Cross-origin reads are supported.
+      operationId: getCharacter
+      parameters:
+        - name: key
+          in: path
+          required: true
+          schema:
+            type: string
+          example: 一
+      responses:
+        '200':
+          description: Dictionary entry
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [key, variants, meaningEn, meaningKo, strokeCount, tracks, sentences]
+                properties:
+                  key:
+                    type: string
+                  variants:
+                    type: object
+                    additionalProperties:
+                      type: string
+                  meaningEn:
+                    type: string
+                  meaningKo:
+                    type: string
+                  strokeCount:
+                    type: [integer, 'null']
+                  tracks:
+                    type: array
+                    items:
+                      type: object
+                      required: [track, glyph, levelOrd]
+                      properties:
+                        track:
+                          enum: [kr, jp, cn]
+                        glyph:
+                          type: string
+                        levelOrd:
+                          type: integer
+                        reading:
+                          type: string
+                        on:
+                          type: string
+                        kun:
+                          type: string
+                        pinyin:
+                          type: string
+                  sentences:
+                    type: array
+                    items:
+                      type: object
+                      required: [track, text, source]
+                      properties:
+                        track:
+                          enum: [kr, jp, cn]
+                        text:
+                          type: string
+                        reading:
+                          type: [string, 'null']
+                        translationKo:
+                          type: string
+                        source:
+                          type: string
+        '400':
+          description: Invalid character key
+        '404':
+          description: Character not in the curriculum

@@ -8,6 +8,7 @@ import { ConversationTargetNotFound, parseConversationAttempt, submitConversatio
 import { createSession, getProfile, parseSessionRequest } from "./sessions";
 import { parsePlacementAnswers, scoreAndSavePlacement } from "./placement";
 import { getOnboardingState, getSettings, parseSettingsPatch, patchSettings } from "./settings";
+import { exportLearningData } from "./export";
 import { getStats } from "./stats";
 import { clearLegacyPinCookie, clearSessionCookie, createSessionToken, deviceCookie, GUEST_IDLE_MS, guestTtl, findPinRecord, listProfiles, PIN_COOKIE, verifyDeviceCookie, PinError, readOnlyProfile, recoverAdminPin, removeDevicePin, resolveSession, selectProfile, sessionCookie, setDevicePin, unlockDevice, type SessionCredentials } from "../auth/pin";
 import { completeUnitTest, parseUnitTestSubmission, UnitTestError } from "./unitTest";
@@ -15,6 +16,8 @@ import { createProfile, deleteProfile, ProfileError, renameProfile } from "./pro
 import { getConversationProgress, getConversationSession, getConversationUnit, getConversationUnits, getDueConversationChunks, parseConversationCheckin, saveConversationCheckin } from "./conversation";
 import { getConversationStats } from "./conversationStats";
 import { consumeDemoWrite, createDemoSession, touchGuest } from "./demo";
+import { getCharacter } from "../db/characters";
+import { ScheduleConflict } from "../db/scheduleConflict";
 import type { PublicProfile } from "../../shared/api";
 
 // Set ALLOW_PROFILE_LIST="true" (wrangler `vars` or `--var`) to list every real
@@ -274,6 +277,8 @@ async function dispatchApiRequest(request: Request, env: Env, profileId: number)
       return Response.json(await createSession(env.DB, profileId, input));
     }
 
+    if (request.method === "GET" && pathname === "/api/export") return exportLearningData(env.DB, profileId);
+
     if (request.method === "GET" && pathname === "/api/profile") return Response.json(await getProfile(env.DB, profileId));
 
     if (request.method === "POST" && pathname === "/api/placement/score") {
@@ -356,6 +361,27 @@ async function handleApiRequest(request: Request, env: ApiEnv, now: number, nati
       return error(403, "cross_site_request", "cross-site requests are not allowed");
     }
     const { pathname } = url;
+    if (request.method === "GET" && pathname.startsWith("/api/v1/characters/")) {
+      const headers = { "access-control-allow-origin": "*", "cache-control": "public, max-age=300" };
+      let key: string;
+      try {
+        key = decodeURIComponent(pathname.slice("/api/v1/characters/".length));
+      } catch {
+        return Response.json({ error: "invalid_character_key" }, { status: 400, headers });
+      }
+      if (!key || key.includes("/")) return Response.json({ error: "invalid_character_key" }, { status: 400, headers });
+      const character = await getCharacter(env.DB, key);
+      if (!character) return Response.json({ error: "character_not_found" }, { status: 404, headers });
+      return Response.json({
+        key: character.key,
+        variants: character.variants,
+        meaningEn: character.meaningEn,
+        meaningKo: character.meaningKo,
+        strokeCount: character.strokeCount,
+        tracks: character.tracks,
+        sentences: character.sentences,
+      }, { headers });
+    }
     const credentials: SessionCredentials = native
       ? { cookie: null, authorization: request.headers.get("authorization") ?? "" }
       : { cookie: request.headers.get("cookie"), authorization: request.headers.get("authorization") };
@@ -460,6 +486,7 @@ async function handleApiRequest(request: Request, env: ApiEnv, now: number, nati
     if (caught instanceof ReviewTargetLocked) return error(409, "review_target_locked", "This review target is not available yet");
     if (caught instanceof ReviewTargetNotFound) return error(404, "character_not_found", "character track was not found");
     if (caught instanceof ConversationTargetNotFound) return error(404, "conversation_target_not_found", "conversation chunk or scene was not found");
+    if (caught instanceof ScheduleConflict) return error(503, "schedule_conflict", "Please retry this submission");
     console.error(caught);
     return error(500, "internal_error", "request could not be completed");
   }

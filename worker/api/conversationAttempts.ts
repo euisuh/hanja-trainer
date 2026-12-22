@@ -3,6 +3,8 @@ import { initialState, schedule, type Grade, type ReviewState } from "../../shar
 import type { ConversationGrade, SubmitConversationAttemptRequest, SubmitConversationAttemptResponse } from "../../shared/api";
 import { CONVERSATION_ROLES, type ConversationRole } from "../../shared/types";
 
+import { isScheduleConflict, SCHEDULE_ATTEMPTS, ScheduleConflict } from "../db/scheduleConflict";
+
 const MAX_FUTURE_ANSWER_MS = 5 * 60_000;
 
 type AttemptRow = { id: number };
@@ -86,14 +88,17 @@ function prepareUpsertState(
     INSERT INTO conv_chunk_states (
       profile_id, chunk_id, role, stability, difficulty, elapsed_days, scheduled_days,
       learning_steps, reps, lapses, state, last_review, due, correct_count, total_count
-    ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)
+    ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8,
+      CASE WHEN ?16 = COALESCE((
+        SELECT reps FROM conv_chunk_states WHERE profile_id = ?1 AND chunk_id = ?2 AND role = ?3
+      ), -1) THEN ?9 END,
+      ?10, ?11, ?12, ?13, ?14, ?15)
     ON CONFLICT (profile_id, chunk_id, role) DO UPDATE SET
       stability = excluded.stability, difficulty = excluded.difficulty,
       elapsed_days = excluded.elapsed_days, scheduled_days = excluded.scheduled_days,
       learning_steps = excluded.learning_steps, reps = excluded.reps, lapses = excluded.lapses,
       state = excluded.state, last_review = excluded.last_review, due = excluded.due,
       correct_count = excluded.correct_count, total_count = excluded.total_count
-    WHERE conv_chunk_states.reps = ?16
   `).bind(profileId, input.chunkId, input.role, state.stability, state.difficulty, state.elapsedDays,
     state.scheduledDays, state.learningSteps, state.reps, state.lapses, state.state,
     state.lastReview?.getTime() ?? null, state.due.getTime(), state.correctCount, state.totalCount, expectedReps);
@@ -124,14 +129,17 @@ function prepareUpsertTemplateState(db: D1Database, profileId: number, templateI
     INSERT INTO conv_template_states (
       profile_id, template_id, stability, difficulty, elapsed_days, scheduled_days,
       learning_steps, reps, lapses, state, last_review, due, correct_count, total_count
-    ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)
+    ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7,
+      CASE WHEN ?15 = COALESCE((
+        SELECT reps FROM conv_template_states WHERE profile_id = ?1 AND template_id = ?2
+      ), -1) THEN ?8 END,
+      ?9, ?10, ?11, ?12, ?13, ?14)
     ON CONFLICT (profile_id, template_id) DO UPDATE SET
       stability = excluded.stability, difficulty = excluded.difficulty,
       elapsed_days = excluded.elapsed_days, scheduled_days = excluded.scheduled_days,
       learning_steps = excluded.learning_steps, reps = excluded.reps, lapses = excluded.lapses,
       state = excluded.state, last_review = excluded.last_review, due = excluded.due,
       correct_count = excluded.correct_count, total_count = excluded.total_count
-    WHERE conv_template_states.reps = ?15
   `).bind(profileId, templateId, state.stability, state.difficulty, state.elapsedDays, state.scheduledDays, state.learningSteps,
     state.reps, state.lapses, state.state, state.lastReview?.getTime() ?? null, state.due.getTime(), state.correctCount, state.totalCount, expectedReps);
 }
@@ -142,25 +150,9 @@ async function submitTemplateAttempt(db: D1Database, profileId: number, input: S
   const target = await db.prepare("SELECT id FROM conv_templates WHERE id = ?1 AND pattern_chunk_id = ?2").bind(templateId, input.chunkId).first<AttemptRow>();
   if (!target) throw new ConversationTargetNotFound();
   const eventTime = new Date(Math.min(input.answeredAt, now.getTime()));
-  for (let tries = 0; tries < 2; tries += 1) {
-    const row = await db.prepare(`SELECT ${TEMPLATE_STATE_COLUMNS} FROM conv_template_states WHERE profile_id = ?1 AND template_id = ?2`).bind(profileId, templateId).first<StateRow>();
-    const state = row ? toState(row) : initialState(eventTime);
-    const scheduled = schedule(state, grade as Grade, new Date(Math.max(eventTime.getTime(), state.lastReview?.getTime() ?? eventTime.getTime())));
-    const write = prepareUpsertTemplateState(db, profileId, templateId, scheduled.next, state.reps);
-    if (tries === 0) {
-      let result: D1Result<unknown>[];
-      try {
-        result = await db.batch([prepareAttempt(db, profileId, input, grade, eventTime), write]);
-      } catch (error) {
-        if (await existingAttempt(db, profileId, input)) return { grade };
-        throw error;
-      }
-      if (result[1].meta.changes === 1) return { grade };
-    } else {
-      await db.batch([write]);
-    }
-  }
-  return { grade };
+  return submitScheduledAttempt(db, profileId, input, grade, eventTime,
+    db.prepare(`SELECT ${TEMPLATE_STATE_COLUMNS} FROM conv_template_states WHERE profile_id = ?1 AND template_id = ?2`).bind(profileId, templateId),
+    (state, expectedReps) => prepareUpsertTemplateState(db, profileId, templateId, state, expectedReps));
 }
 
 export async function submitConversationAttempt(
@@ -181,11 +173,6 @@ export async function submitConversationAttempt(
   `).bind(input.chunkId, input.role, input.sceneId ?? null).first<AttemptRow>();
   if (!target) throw new ConversationTargetNotFound();
 
-  const row = await db.prepare(`
-    SELECT stability, difficulty, elapsed_days, scheduled_days, learning_steps, reps, lapses,
-      state, last_review, due, correct_count, total_count
-    FROM conv_chunk_states WHERE profile_id = ?1 AND chunk_id = ?2 AND role = ?3
-  `).bind(profileId, input.chunkId, input.role).first<StateRow>();
   const eventTime = new Date(Math.min(input.answeredAt, now.getTime()));
   if (input.loop === "roleplay") {
     const statements = [prepareAttempt(db, profileId, input, grade, eventTime)];
@@ -200,29 +187,38 @@ export async function submitConversationAttempt(
     }
     return { grade };
   }
-  const state = row ? toState(row) : initialState(eventTime);
-  const scheduled = schedule(state, grade as Grade, new Date(Math.max(eventTime.getTime(), state.lastReview?.getTime() ?? eventTime.getTime())));
-  const stateWrite = prepareUpsertState(db, profileId, input, scheduled.next, state.reps);
-  let result: D1Result<unknown>[];
-  try {
-    result = await db.batch([prepareAttempt(db, profileId, input, grade, eventTime), stateWrite]);
-  } catch (error) {
-    if (await existingAttempt(db, profileId, input)) return { grade };
-    throw error;
-  }
-  if (result[1].meta.changes !== 1) {
-    const current = await db.prepare(`
-      SELECT stability, difficulty, elapsed_days, scheduled_days, learning_steps, reps, lapses,
-        state, last_review, due, correct_count, total_count
-      FROM conv_chunk_states WHERE profile_id = ?1 AND chunk_id = ?2 AND role = ?3
-    `).bind(profileId, input.chunkId, input.role).first<StateRow>();
-    if (current) {
-      const retried = toState(current);
-      const rescheduled = schedule(retried, grade as Grade, new Date(Math.max(eventTime.getTime(), retried.lastReview?.getTime() ?? eventTime.getTime())));
-      await db.batch([prepareUpsertState(db, profileId, input, rescheduled.next, retried.reps)]);
+  const read = db.prepare(`
+    SELECT stability, difficulty, elapsed_days, scheduled_days, learning_steps, reps, lapses,
+      state, last_review, due, correct_count, total_count
+    FROM conv_chunk_states WHERE profile_id = ?1 AND chunk_id = ?2 AND role = ?3
+  `).bind(profileId, input.chunkId, input.role);
+  return submitScheduledAttempt(db, profileId, input, grade, eventTime, read,
+    (state, expectedReps) => prepareUpsertState(db, profileId, input, state, expectedReps));
+}
+
+async function submitScheduledAttempt(
+  db: D1Database,
+  profileId: number,
+  input: SubmitConversationAttemptRequest,
+  grade: ConversationGrade,
+  eventTime: Date,
+  read: D1PreparedStatement,
+  write: (state: ReviewState, expectedReps: number) => D1PreparedStatement,
+): Promise<SubmitConversationAttemptResponse> {
+  const attempt = prepareAttempt(db, profileId, input, grade, eventTime);
+  for (let tries = 0; tries < SCHEDULE_ATTEMPTS; tries += 1) {
+    const row = await read.first<StateRow>();
+    const state = row ? toState(row) : initialState(eventTime);
+    const scheduled = schedule(state, grade as Grade, new Date(Math.max(eventTime.getTime(), state.lastReview?.getTime() ?? eventTime.getTime())));
+    try {
+      await db.batch([attempt, write(scheduled.next, row?.reps ?? -1)]);
+      return { grade };
+    } catch (error) {
+      if (await existingAttempt(db, profileId, input)) return { grade };
+      if (!isScheduleConflict(error)) throw error;
     }
   }
-  return { grade };
+  throw new ScheduleConflict();
 }
 
 export async function submitConversationAttemptBatch(

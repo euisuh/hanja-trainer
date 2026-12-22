@@ -7,7 +7,7 @@ real accounts first (a separate epic).
 
 ## Before each release
 
-1. Deploy the Worker first (`npm run deploy`, README "Deploy"). An installed app
+1. Deploy the Worker first (see [production deployment](deploy.md)). An installed app
    calls the production API.
 2. If the release follows an API break, bump `API_COMPAT_VERSION` in
    `shared/api.ts` in that change, and raise `MIN_CLIENT_COMPAT_VERSION` in
@@ -18,7 +18,7 @@ real accounts first (a separate epic).
      `versionCode` = previous + 1 (Play rejects a reused code)
    - iOS: Xcode → App target → General → Version (`MARKETING_VERSION`) and Build
      (`CURRENT_PROJECT_VERSION`, previous + 1)
-4. `npm run build:mobile`.
+4. `VITE_API_ORIGIN=https://hanja.uiseoya.com npm run build:mobile`.
 
 ## Android (Play internal testing)
 
