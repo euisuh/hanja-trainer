@@ -455,7 +455,7 @@ async function handleApiRequest(request: Request, env: ApiEnv, now: number, nati
     if (request.method === "POST" && pathname === "/api/pin/recover") {
       const body = await jsonBody(request);
       const id = profileId(body.profileId);
-      const token = await recoverAdminPin(env.DB, id, body.code, now);
+      const token = await recoverAdminPin(env.DB, id, body.code, body.pin, now);
       return issueSession(request, { recovered: true }, token, await deviceCookie(env.DB, id, now));
     }
     if (request.method === "POST" && pathname === "/api/profiles/select") {

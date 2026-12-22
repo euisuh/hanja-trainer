@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Trilingual character cards · Hanja Trainer</title>
+    <script type="module" src="./hanja-card.js"></script>
+    <style>
+      :root { color-scheme: light dark; }
+      body { font: 1rem/1.55 system-ui, sans-serif; max-width: 68rem; margin: 3rem auto; padding: 0 1rem; }
+      h1 { line-height: 1.15; }
+      main { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 18rem), 1fr)); gap: 1rem; }
+      hanja-card { display: block; border: 1px solid GrayText; border-radius: .5rem; padding: 1.25rem; }
+    </style>
+  </head>
+  <body>
+    <header>
+      <a href="/">Hanja Trainer</a>
+      <h1>Trilingual character cards</h1>
+      <p>Compare the Korean, Japanese and Mandarin readings. Cards show each track’s glyph when it differs from the shared character.</p>
+    </header>
+    <main>
+      <hanja-card key="學"></hanja-card>
+      <hanja-card key="日"></hanja-card>
+      <hanja-card key="國"></hanja-card>
+    </main>
+  </body>
+</html>

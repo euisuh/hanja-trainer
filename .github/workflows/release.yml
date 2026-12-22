@@ -12,7 +12,10 @@ jobs:
     uses: ./.github/workflows/ci.yml
 
   deploy:
-    needs: checks
+    needs: [assets, sign-android]
+    if: >-
+      ${{ !cancelled() && needs.assets.result == 'success'
+          && (needs.sign-android.result == 'success' || vars.ANDROID_SIGNING != 'true') }}
     uses: ./.github/workflows/deploy.yml
 
   mobile:

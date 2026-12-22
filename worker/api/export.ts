@@ -30,7 +30,7 @@ const sections: Section[] = [
 ];
 
 const profileFields = "xp, enabled_tracks, daily_goal, onyomi_script, theme, sound_mode, appearance, onboarded_at, timezone";
-export const MAX_IMPORT_BYTES = 12 * 1024 * 1024;
+export const MAX_IMPORT_BYTES = 16 * 1024 * 1024;
 
 function portableKeys(section: Section): string[] {
   const keys = Object.values(section.keys ?? {});
@@ -60,11 +60,8 @@ export async function exportLearningData(db: D1Database, profileId: number): Pro
     db.prepare(`SELECT ${profileFields} FROM profile WHERE id = ?1`).bind(profileId),
     ...sections.map((section) => {
       const columns = [...section.fields.split(" "), ...exportColumns(section)];
-      // Each JSON field needs at least a quoted key, colon, value and separator.
-      const minimumRowBytes = 1 + [...section.fields.split(" "), ...portableKeys(section)]
-        .reduce((bytes, key) => bytes + key.length + 5, 0);
       return db.prepare(`SELECT ${columns.join(", ")} FROM ${section.table} src
-        WHERE profile_id = ?1 ORDER BY rowid LIMIT ?2`).bind(profileId, Math.floor(MAX_IMPORT_BYTES / minimumRowBytes) + 1);
+        WHERE profile_id = ?1 ORDER BY rowid`).bind(profileId);
     }),
   ]);
   const backup = {
@@ -73,16 +70,13 @@ export async function exportLearningData(db: D1Database, profileId: number): Pro
     ...Object.fromEntries(sections.map((section, index) => [section.name, snapshot[index].results])),
   };
   const json = new TextEncoder().encode(JSON.stringify(backup));
-  if (json.byteLength > MAX_IMPORT_BYTES) {
-    return Response.json({ error: { code: "backup_too_large", message: "Backup exceeds the 12 MiB restore limit" } }, {
-      status: 413, headers: { "cache-control": "private, no-store" },
-    });
-  }
-  return new Response(json, { headers: {
+  const headers = new Headers({
     "content-type": "application/json",
     "cache-control": "private, no-store",
     "content-disposition": 'attachment; filename="hanja-progress.json"',
-  } });
+  });
+  if (json.byteLength > MAX_IMPORT_BYTES) headers.set("x-hanja-backup-warning", "restore-limit-exceeded");
+  return new Response(json, { headers });
 }
 
 const textFields = new Set("track role mode session_id client_session_id client_attempt_id loop input note detail level level_badge character_key chunk_key template_key".split(" "));
@@ -137,7 +131,14 @@ function importRows(db: D1Database, profileId: number, section: Section, rows: B
   const columns = [...fields, ...keys.map(([column]) => column)];
   const portable = [...fields, ...portableKeys(section)];
   const values = [
-    ...fields.map((field) => `json_extract(value, '$.${field}')`),
+    ...fields.map((field) => {
+      if (section.name === "talkAttempts" && field === "role") {
+        // A missing scene must abort the transaction even if the attempt ID already exists.
+        return `CASE WHEN json_extract(value, '$.scene_ord') IS NULL
+          OR ${importKey("scene_id", "scene_ord", section)} IS NOT NULL THEN json_extract(value, '$.role') END`;
+      }
+      return `json_extract(value, '$.${field}')`;
+    }),
     ...keys.map(([column, field]) => importKey(column, field, section)),
   ];
   const keyedReview = section.name === "reviews" ? "incoming.session_id IS NOT NULL AND incoming.card_index IS NOT NULL OR " : "";
@@ -191,6 +192,12 @@ function importRows(db: D1Database, profileId: number, section: Section, rows: B
       if (!(state === 0 && stability === 0 && difficulty === 0)
         && !(Number(stability) >= S_MIN && Number(stability) <= S_MAX && Number(difficulty) >= 1 && Number(difficulty) <= 10)) invalidImport();
     }
+    if (section.name === "sessions" && (
+      Number(validated.correct) + Number(validated.skipped) > Number(validated.answered)
+      || Number(validated.best_combo) > Number(validated.answered) || Number(validated.answered) > 10_000
+      || Number(validated.ended_at) < Number(validated.started_at)
+    )) invalidImport();
+    if (section.name === "talkAttempts" && (validated.scene_ord === null) !== (validated.unit_ord === null)) invalidImport();
     const identity = JSON.stringify(validated);
     if (section.append) {
       // Legacy rows have no client ID. Preserve repeated identical events on restore.

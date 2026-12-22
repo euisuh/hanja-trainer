@@ -6,7 +6,9 @@ info:
     Public curriculum dictionary. The bulk snapshot is served at
     /datasets/cjk-v1.json and includes compounds and collection-wide source notices.
     Data retains the licenses listed in data/SOURCES.md. The API version is
-    independent of the application release.
+    independent of the application release. Try the embed demo at /embed/.
+    Dictionary endpoints are rate limited per client IP and return HTTP 429
+    with Retry-After when the limit is reached.
 servers:
   - url: https://hanja.uiseoya.com
   - url: http://localhost:8787
@@ -135,9 +137,9 @@ paths:
           in: query
           required: true
           description: >
-            Korean full reading or final sound, Mandarin pinyin with optional tone
-            marks or numbers (all tones match), or either Japanese kana script
-            with optional boundary markers.
+            Korean full reading or any listed Hanja sound, Mandarin pinyin with optional
+            tone marks or numbers (all tones match), or either Japanese kana script
+            with optional boundary markers. Latin input is interpreted as pinyin.
           schema:
             type: string
             minLength: 1

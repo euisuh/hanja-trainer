@@ -1,14 +1,17 @@
 import { execFileSync } from "node:child_process";
 import { expect, test, type Page } from "@playwright/test";
 
-async function browserRequest(page: Page, path: string, method: string, body?: unknown) {
+async function browserRequest(page: Page, path: string, method: string, body?: { profileId: number; code: string; pin: string } | { name: string; pin: string }) {
   return page.evaluate(async ({ requestPath, requestMethod, requestBody }) => {
-    const response = await fetch(requestPath, {
-      method: requestMethod,
-      headers: { "x-hanja-profile-id": "1", ...(requestBody === undefined ? {} : { "content-type": "application/json" }) },
-      body: requestBody === undefined ? undefined : JSON.stringify(requestBody),
-    });
-    return { status: response.status, body: await response.json() as unknown };
+    const headers = new Headers({ "x-hanja-profile-id": "1" });
+    const options: RequestInit = { method: requestMethod, headers };
+    if (requestBody !== undefined) {
+      headers.set("content-type", "application/json");
+      options.body = JSON.stringify(requestBody);
+    }
+    const response = await fetch(requestPath, options);
+    const body: unknown = await response.json();
+    return { status: response.status, body };
   }, { requestPath: path, requestMethod: method, requestBody: body });
 }
 
@@ -83,6 +86,7 @@ test("admin recovery is one-time and unavailable to non-admin profiles", async (
 
   const created = await browserRequest(page, "/api/profiles", "POST", { name: "아이", pin: "4321" });
   expect(created.status).toBe(201);
+  // SAFETY: Asserted successful profile creation, whose response carries the ID.
   const childId = (created.body as { id: number }).id;
 
   await test.step("Settings does not treat a failed PIN lookup as PIN disabled", async () => {
@@ -107,17 +111,21 @@ test("admin recovery is one-time and unavailable to non-admin profiles", async (
   await page.getByRole("button", { name: "나, PIN 필요" }).click();
   await page.getByRole("button", { name: "PIN을 잊으셨나요?" }).click();
   await page.getByRole("textbox", { name: "복구 코드를 입력하세요." }).fill(recoveryCode);
-  await page.getByRole("button", { name: "PIN 해제" }).click();
+  await page.getByLabel("새 4자리 PIN").fill("4321");
+  await page.getByRole("button", { name: "PIN 재설정" }).click();
   await expect.poll(async () => (await browserRequest(page, "/api/profile", "GET")).status).toBe(200);
   await expect(page.locator(".unlock-screen, .profile-picker")).toHaveCount(0);
   await page.getByRole("button", { name: "프로필 전환" }).click();
   await expect(page.getByRole("heading", { name: "누가 학습하나요?" })).toBeVisible();
-  await page.getByRole("button", { name: "나", exact: true }).click();
+  await page.getByRole("button", { name: "나, PIN 필요" }).click();
+  for (const digit of "4321") await page.getByRole("button", { name: digit, exact: true }).click();
+  await expect(page.locator(".pin-recovery code")).toHaveText(/^[A-HJ-NP-Z2-9]{10}$/u);
+  await page.locator(".pin-recovery").getByRole("button").click();
   await expect.poll(async () => (await browserRequest(page, "/api/profile", "GET")).status).toBe(200);
   await expect(page.locator(".unlock-screen, .profile-picker")).toHaveCount(0);
   expect((await browserRequest(page, `/api/profiles/${childId}`, "DELETE")).status).toBe(200);
 
-  const reused = await browserRequest(page, "/api/pin/recover", "POST", { profileId: 1, code: recoveryCode });
-  expect(reused.status).toBe(400);
-  expect(reused.body).toMatchObject({ error: { code: "pin_not_set" } });
+  const reused = await browserRequest(page, "/api/pin/recover", "POST", { profileId: 1, code: recoveryCode, pin: "5678" });
+  expect(reused.status).toBe(401);
+  expect(reused.body).toMatchObject({ error: { code: "invalid_pin" } });
 });

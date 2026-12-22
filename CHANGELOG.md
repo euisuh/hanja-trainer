@@ -10,7 +10,8 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Installable web app with an offline shell and portable progress backups.
 - Public CJK dictionary API, downloadable dataset with structured source licenses,
   an embeddable trilingual character card, and Anki and Pleco flashcard files.
-- Public curriculum-level queries and versioned npm-installable dataset archives.
+- Public curriculum-level queries, a live embed demo, a read-only dictionary MCP server,
+  and versioned npm-installable dataset archives.
 
 ### Fixed
 
@@ -18,8 +19,11 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Validated Japanese speech packs before recognition and corrected native CI bundles.
 - Restored study and Talk progress from compact JSON backups while validating
   scheduling data and deduplicating queued answers after restore.
-- Restricted backup imports to regular profiles and aligned the export and import size limits.
-- Normalized Korean, Japanese and Mandarin reading search and cached public lookups.
+- Kept backup downloads available above the 16 MiB restore limit and rejected
+  unresolved Talk scenes and inconsistent session totals during restore.
+- Indexed normalized Korean, Japanese and Mandarin readings, covered alternate
+  Korean sounds, and rate-limited public dictionary requests.
+- Required a replacement PIN during recovery and replayed queued answers in timestamp order.
 - Qualified Anki fronts by track and excluded Capacitor preferences from Android backups.
 - Automated production deploys and smoke checks before publishing releases.
   Signed APK publication is optional.

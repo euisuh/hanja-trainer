@@ -208,7 +208,7 @@ describe("native session token", () => {
 
     await expect(apiClient.unlockPin(1, "1234")).resolves.toMatchObject({ recoveryCode: "ABCDEFGHJK" });
     expect(getSessionToken()).toBe("1.100.unlock");
-    await apiClient.recoverPin(1, "ABCDEFGHJK");
+    await apiClient.recoverPin(1, "ABCDEFGHJK", "4321");
     expect(getSessionToken()).toBe("1.100.recover");
   });
 

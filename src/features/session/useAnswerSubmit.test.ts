@@ -42,6 +42,25 @@ describe("profile-scoped pending reviews", () => {
     vi.unstubAllGlobals();
   });
 
+  it("quarantines mismatched keys and replays reviews in timestamp order", async () => {
+    const storage = localStorageStub();
+    vi.stubGlobal("localStorage", storage);
+    vi.stubGlobal("navigator", { onLine: true });
+    const first = { ...review("ordered", 0), answeredAt: "2026-09-01T10:00:00Z" };
+    const second = { ...review("ordered", 1), answeredAt: "2026-09-01T11:00:00Z" };
+    const store = (key: string, input: SubmitReviewRequest) =>
+      storage.setItem(`${storageKey}:entry:${encodeURIComponent(key)}`, JSON.stringify({ profileId: 1, input }));
+    store("1:ordered:1", second);
+    store("1:wrong:0", first);
+    store("1:ordered:0", first);
+    const submit = vi.spyOn(apiClient, "submitReviews").mockResolvedValue({ results: [response, response] });
+    setAnswerSubmitProfile(1);
+    await vi.waitFor(() => expect(pendingReviewCount(1)).toBe(0));
+    expect(submit).toHaveBeenCalledExactlyOnceWith(1, [first, second]);
+    expect(storage.getItem(`${storageKey}:entry:1%3Awrong%3A0`)).toBeNull();
+    expect(reviewSyncStatus(1)).toMatchObject({ rejectedCount: 1, errorCode: "invalid_stored_review" });
+  });
+
   it("keeps one profile's pending review while another profile syncs", async () => {
     const connection = { onLine: false };
     vi.stubGlobal("navigator", connection);

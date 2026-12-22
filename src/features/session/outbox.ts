@@ -18,6 +18,7 @@ type OutboxConfig<Input, Result> = {
   // Resolves with one result per input, or throws ApiClientError (invalid_response for a malformed body).
   send: (profileId: number, inputs: Input[]) => Promise<Result[]>;
   maxPending?: number;
+  timestampOf?: (input: Input) => number;
   sessionOf?: (input: Input) => string;
   // Reviews keep the profile marked failed after a permanent rejection; summaries report
   // rejections only through the rejected list so `pendingFailed` stays about pending work.
@@ -81,12 +82,13 @@ export function createOutbox<Input, Result>(config: OutboxConfig<Input, Result>)
     return addRejected({ profileId: validProfileId(row?.profileId) ? row.profileId : null, raw, errorCode: config.invalidStoredCode }, true, key);
   }
 
-  function restorePending(raw: unknown, persist = false, key?: string): boolean {
+  function restorePending(raw: unknown, persist = false, key?: string, storedKey?: string): boolean {
     const row = objectRow(raw);
     const profileId = row?.profileId;
     const input = config.parse(row?.input);
     if (validProfileId(profileId) && input) {
       const pendingKey = config.keyOf(profileId, input);
+      if (storedKey !== undefined && encodeURIComponent(pendingKey) !== storedKey) return false;
       if (!pending.has(pendingKey)) pending.set(pendingKey, { profileId, input });
       return !persist || storeEntryIfAbsent(entryPrefix, encodeURIComponent(pendingKey), { profileId, input });
     }
@@ -105,7 +107,7 @@ export function createOutbox<Input, Result>(config: OutboxConfig<Input, Result>)
   function refreshPending() {
     for (const [key, raw] of storedEntries(entryPrefix)) {
       if (suppressedPending.has(decodeEntryKey(key))) continue;
-      if (!restorePending(raw) && quarantineStored(raw, `corrupt-${key}`)) removeEntry(entryPrefix, key);
+      if (!restorePending(raw, false, undefined, key) && quarantineStored(raw, `corrupt-${key}`)) removeEntry(entryPrefix, key);
     }
   }
 
@@ -171,7 +173,10 @@ export function createOutbox<Input, Result>(config: OutboxConfig<Input, Result>)
 
   function entriesFor(profileId: number): Entry<Input, Result>[] {
     refreshPending();
-    return [...pending.entries()].filter(([, item]) => item.profileId === profileId).slice(0, config.batchSize);
+    const entries = [...pending.entries()].filter(([, item]) => item.profileId === profileId);
+    const timestampOf = config.timestampOf;
+    if (timestampOf) entries.sort(([, left], [, right]) => timestampOf(left.input) - timestampOf(right.input));
+    return entries.slice(0, config.batchSize);
   }
 
   function clearFailure(profileId: number) {

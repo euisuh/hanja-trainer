@@ -13,6 +13,7 @@ import { createSession } from "./sessions";
 import { parseReviewRequest, submitReview, submitReviewBatch } from "./reviews";
 import { parseConversationAttempt, submitConversationAttemptBatch } from "./conversationAttempts";
 import { routeApiRequest } from "./router";
+import worker from "../index";
 
 function d1Result<T>(results: T[], changes = 0): D1Result<T> {
   return { results, success: true, meta: { duration: 0, size_after: 0, rows_read: 0, rows_written: changes, last_row_id: 0, changed_db: changes > 0, changes } };
@@ -77,7 +78,13 @@ function setup() {
   sqlite.exec(emitSeedSql(parseSeed(JSON.parse(readFileSync("data/characters/kr-8geup.json", "utf8")) as unknown)));
   sqlite.exec(emitSeedSql(parseSeed(JSON.parse(readFileSync("data/characters/jp-jlpt-n5.json", "utf8")) as unknown)));
   sqlite.exec(emitSeedSql(parseSeed(JSON.parse(readFileSync("data/characters/cn-hsk1.json", "utf8")) as unknown)));
-  return { sqlite, budget, env: { DB: d1(sqlite, budget) } as Env };
+  const env: Env = {
+    DB: d1(sqlite, budget),
+    DICTIONARY_LIMIT: { limit: async () => ({ success: true }) },
+    get AUDIO(): R2Bucket { throw new Error("Unexpected audio access"); },
+    get ASSETS(): Fetcher { throw new Error("Unexpected asset access"); },
+  };
+  return { sqlite, budget, env };
 }
 
 function post(path: string, body: unknown, env: Env) {
@@ -131,10 +138,11 @@ describe("review and session API", () => {
     // SAFETY: All non-batch methods use the existing SQLite D1 test adapter.
     const racingDb = Object.create(fixture.env.DB) as D1Database;
     racingDb.batch = async () => { throw new Error("NOT NULL constraint failed: review_states.reps"); };
+    fixture.env.DB = racingDb;
     const response = await post("/api/reviews/batch", [{
       sessionId: "conflict", cardIndex: 0, characterKey: "金", track: "kr",
       correct: true, skipped: false, elapsedMs: 1000, mode: "review",
-    }], { ...fixture.env, DB: racingDb });
+    }], fixture.env);
     expect(response.status).toBe(503);
     expect(await response.json()).toMatchObject({ error: { code: "schedule_conflict" } });
   });
@@ -152,6 +160,18 @@ describe("review and session API", () => {
     expect((await routeApiRequest(new Request("https://test/api/characters/%E4%B8%80"), fixture.env)).status).toBe(401);
   });
 
+  it("backfills normalized readings for deployed curriculum rows", async () => {
+    const sqlite = new DatabaseSync(":memory:"); databases.push(sqlite);
+    for (const name of ["0001_init", "0013_sentence_readings", "0015_curriculum_unit_level_ord"]) {
+      sqlite.exec(readFileSync(`migrations/${name}.sql`, "utf8"));
+    }
+    sqlite.exec(emitSeedSql(parseSeed(JSON.parse(readFileSync("data/characters/kr-4geup.json", "utf8")) as unknown)));
+    sqlite.exec(readFileSync("migrations/0035_reading_index.sql", "utf8"));
+    const env = { DB: d1(sqlite, { bindingCalls: 0, statements: 0 }) } as Env;
+    const response = await routeApiRequest(new Request("https://test/api/v1/search?reading=적"), env);
+    expect(await response.json()).toMatchObject({ characters: expect.arrayContaining([expect.objectContaining({ key: "籍" })]) });
+  });
+
   it("searches kana readings and lists attributed compounds without a profile", async () => {
     const { sqlite, env } = setup(); databases.push(sqlite);
     sqlite.exec(`
@@ -164,11 +184,16 @@ describe("review and session API", () => {
         SELECT last_insert_rowid(), id, 0 FROM characters WHERE key = '一';
     `);
     const get = (path: string) => routeApiRequest(new Request(`https://test/api/v1/${path}`), env);
+    const prepare = vi.spyOn(env.DB, "prepare");
     const matches = await get("search?reading=がく");
     expect(matches.headers.get("access-control-allow-origin")).toBe("*");
     expect(await matches.json()).toMatchObject({ characters: [{ key: "一", meaningEn: "one" }, { key: "學", meaningEn: "learning, knowledge" }] });
+    const query = prepare.mock.calls[0][0];
+    const plan = sqlite.prepare(`EXPLAIN QUERY PLAN ${query}`).all("がく", "ガク");
+    expect(plan.some(({ detail }) => String(detail).includes("idx_reading_index_normalized"))).toBe(true);
     expect(await (await get("search?reading=が")).json()).toEqual({ characters: [] });
     expect((await get("search")).status).toBe(400);
+    expect(await (await get("search?reading=gaku")).json()).toEqual({ characters: [] });
     expect(await (await get("characters/一/compounds")).json()).toMatchObject({
       compounds: [{ track: "jp", glyph: "一一", sourceUrl: "https://example.test/source" }],
     });
@@ -176,12 +201,14 @@ describe("review and session API", () => {
 
   it.each([
     ["교", "敎"],
+    ["자", "籍"],
     ["ba", "八"],
     ["ba4", "八"],
     ["bā", "八"],
     ["ビ", "日"],
   ])("normalizes public reading %s", async (reading, key) => {
     const { sqlite, env } = setup(); databases.push(sqlite);
+    sqlite.exec(emitSeedSql(parseSeed(JSON.parse(readFileSync("data/characters/kr-4geup.json", "utf8")) as unknown)));
     sqlite.exec(`
       UPDATE character_tracks SET kr_reading = '가르칠 교' WHERE track = 'kr'
         AND character_id = (SELECT id FROM characters WHERE key = '敎');
@@ -211,6 +238,27 @@ describe("review and session API", () => {
     }
   });
 
+  it("limits distinct searches before they can query D1", async () => {
+    const { sqlite, env, budget } = setup(); databases.push(sqlite);
+    const counts = new Map<string, number>();
+    env.DICTIONARY_LIMIT.limit = async ({ key }) => {
+      const count = (counts.get(key) ?? 0) + 1;
+      counts.set(key, count);
+      return { success: count <= 2 };
+    };
+    const get = (reading: string, ip = "192.0.2.10") => worker.fetch(new Request(
+      `https://test/api/v1/search?reading=${reading}`, { headers: { "cf-connecting-ip": ip } },
+    ) as Parameters<typeof worker.fetch>[0], env);
+    expect((await get("one")).status).toBe(200);
+    expect((await get("two")).status).toBe(200);
+    const calls = budget.bindingCalls;
+    const blocked = await get("three");
+    expect(blocked.status).toBe(429);
+    expect(blocked.headers.get("retry-after")).toBe("60");
+    expect(budget.bindingCalls).toBe(calls);
+    expect((await get("three", "192.0.2.11")).status).toBe(200);
+  });
+
   it("lists public characters by track and level with an exclusive cursor", async () => {
     const { sqlite, env } = setup(); databases.push(sqlite);
     const get = (query: string) => routeApiRequest(new Request(`https://test/api/v1/characters?${query}`), env);
@@ -223,32 +271,45 @@ describe("review and session API", () => {
     expect(after.characters.every(({ key }) => key > "一")).toBe(true);
     expect(await (await get("track=jp&level=missing")).json()).toEqual({ characters: [], nextAfter: null });
     expect((await get("track=no&level=N5")).status).toBe(400);
+    expect((await get(`track=jp&level=${"N".repeat(25)}`)).status).toBe(400);
+    expect((await get(`track=jp&level=N5&after=${"日".repeat(17)}`)).status).toBe(400);
   });
 
-  it("refuses a backup just above the same UTF-8 limit used by restore", async () => {
+  it("round-trips a backup above the former 12 MiB limit and exports beyond the current limit", async () => {
     const { sqlite, env } = setup(); databases.push(sqlite);
     const insert = sqlite.prepare(`
       INSERT INTO review_log (profile_id, character_id, track, rating, answered_at, correct,
-        elapsed_ms, scheduled_days_before, scheduled_days_after, mode, session_id)
-      SELECT 1, c.id, 'kr', 3, 1800000000000, 1, 1000, 0, 1, 'review', ?
+        elapsed_ms, scheduled_days_before, scheduled_days_after, mode, session_id, card_index)
+      SELECT 1, c.id, 'kr', 3, 1800000000000, 1, 1000, 0, 1, 'review', ?, ?
       FROM characters c WHERE c.key = '金'
     `);
     const session = "학습".repeat(75);
-    insert.run(session);
-    const first = await (await exportLearningData(env.DB, 1)).json<{ reviews: object[] }>();
-    const rowBytes = Buffer.byteLength(JSON.stringify(first.reviews[0])) + 1;
-    const envelopeBytes = Buffer.byteLength(JSON.stringify(first)) - rowBytes;
-    const count = Math.floor((MAX_IMPORT_BYTES - envelopeBytes) / rowBytes);
     sqlite.exec("BEGIN");
-    for (let index = 1; index < count; index++) insert.run(session);
+    for (let index = 0; index < 20_000; index++) insert.run(session + Math.floor(index / 1000), index % 1000);
     sqlite.exec("COMMIT");
     const get = () => routeApiRequest(new Request("https://test/api/export"), env);
-    expect((await get()).status).toBe(200);
-    insert.run(session);
     const response = await get();
-    expect(response.status).toBe(413);
-    expect(response.headers.get("content-disposition")).toBeNull();
-    expect(await response.json()).toMatchObject({ error: { code: "backup_too_large" } });
+    expect(response.status).toBe(200);
+    const body = await response.text();
+    expect(Buffer.byteLength(body)).toBeGreaterThan(12 * 1024 * 1024);
+    expect(response.headers.get("x-hanja-backup-warning")).toBeNull();
+    sqlite.exec("DELETE FROM review_log");
+    const restored = await routeApiRequest(new Request("https://test/api/import", {
+      method: "POST", headers: { "x-hanja-profile-id": "1" }, body,
+    }), env);
+    expect(restored.status).toBe(200);
+    expect(await (await get()).text()).toBe(body);
+
+    sqlite.exec(`INSERT INTO review_log (profile_id, character_id, track, rating, answered_at, correct,
+      elapsed_ms, scheduled_days_before, scheduled_days_after, mode, session_id, card_index)
+      SELECT profile_id, character_id, track, rating, answered_at, correct,
+        elapsed_ms, scheduled_days_before, scheduled_days_after, mode, 'extra-' || session_id, card_index
+      FROM review_log`);
+    const oversized = await get();
+    expect(oversized.status).toBe(200);
+    expect(oversized.headers.get("content-disposition")).toContain("attachment");
+    expect(oversized.headers.get("x-hanja-backup-warning")).toBe("restore-limit-exceeded");
+    expect(Buffer.byteLength(await oversized.text())).toBeGreaterThan(MAX_IMPORT_BYTES);
   });
 
   it("reads all backup sections within one database batch", async () => {
@@ -296,6 +357,9 @@ describe("review and session API", () => {
     const { sqlite, env } = fixture;
     const now = new Date();
     const { chunkId, unitId } = conversationChunk(sqlite);
+    const sceneId = Number(sqlite.prepare(`INSERT INTO conv_scenes (unit_id, ord, title_ko, setting_ko, goal_ko)
+      VALUES (?, 1, '장면', '상황', '목표')`).run(unitId).lastInsertRowid);
+    sqlite.prepare("INSERT INTO conv_unit_chunks (unit_id, chunk_id, ord) VALUES (?, ?, 1)").run(unitId, chunkId);
     sqlite.prepare("UPDATE conv_chunks SET key = 'repeat-please' WHERE id = ?").run(chunkId);
     sqlite.prepare("INSERT INTO conv_templates (key, unit_id, ord, ja_template, kana_template, cue_ko, register, slots) VALUES ('repeat', ?, 1, '___を', '___を', '말하기', 'polite', '[]')").run(unitId);
     sqlite.exec(`
@@ -311,7 +375,7 @@ describe("review and session API", () => {
       INSERT INTO placement_results (profile_id, track, level_ord, level_badge, accuracy, detail, taken_at)
         SELECT profile_id, track, level_ord, level_badge, accuracy, detail, taken_at FROM placement_results WHERE id = 1;
     `);
-    await submitConversationAttemptBatch(env.DB, 1, [{ clientAttemptId: "talk-portable", chunkId, role: "say", grade: "good", answeredAt: now.getTime() }], now);
+    await submitConversationAttemptBatch(env.DB, 1, [{ clientAttemptId: "talk-portable", chunkId, sceneId, role: "say", grade: "good", answeredAt: now.getTime() }], now);
     await submitReview(env.DB, 1, { sessionId: "portable", cardIndex: 0, characterKey: "金", track: "kr", correct: true, skipped: false, elapsedMs: 1000, mode: "review" }, now);
     await createSession(env.DB, 1, { sessionId: "portable", mode: "review", startedAt: now.toISOString(), endedAt: now.toISOString(), answered: 1, correct: 1, skipped: 0, bestCombo: 1, xp: 10 }, now);
     const secret = randomSecret();
@@ -324,13 +388,13 @@ describe("review and session API", () => {
     const exportProfile = async (headers: HeadersInit) => {
       const response = await routeApiRequest(new Request("https://test/api/export", { headers }), env, now.getTime());
       expect(response.status).toBe(200);
-      return response.json<{ placements: unknown[]; cards: Array<{ due: number; stability: number; difficulty: number }>; reviews: Array<{ card_index: number }>; talkAttempts: unknown[] }>();
+      return response.json<{ placements: unknown[]; cards: Array<{ due: number; stability: number; difficulty: number }>; reviews: Array<{ card_index: number }>; talkAttempts: Array<{ client_attempt_id: string; unit_ord: number | null; scene_ord: number | null }> }>();
     };
     sqlite.prepare("UPDATE profile SET pin_secret = ?, pin_hash = 'test' WHERE id = 1").run(secret);
     const backup = await exportProfile(await auth(1));
     expect(backup).toMatchObject({
       profile: { xp: 10, appearance: "notebook", sound_mode: "off" },
-      talkAttempts: [{ client_attempt_id: "talk-portable", chunk_key: "repeat-please" }],
+      talkAttempts: [{ client_attempt_id: "talk-portable", chunk_key: "repeat-please", scene_ord: 1, unit_ord: 1 }],
       talkChunks: [{ chunk_key: "repeat-please", reps: 1 }],
       talkTemplates: [{ template_key: "repeat", reps: 2 }],
       talkCheckins: [{ unit_ord: 1, note: "연습" }],
@@ -342,6 +406,10 @@ describe("review and session API", () => {
     }), env, now.getTime());
     expect((await restore({ ...backup, cards: [{ ...backup.cards[0], stability: 0, difficulty: 5 }] })).status).toBe(400);
     expect((await restore({ ...backup, cards: [{ ...backup.cards[0], due: Number.MAX_SAFE_INTEGER }] })).status).toBe(400);
+    expect((await exportProfile(targetHeaders)).cards).toEqual([]);
+    expect((await restore({ ...backup, talkAttempts: [{ ...backup.talkAttempts[0], unit_ord: 1, scene_ord: 999 }] })).status).toBe(400);
+    expect((await restore({ ...backup, sessions: [{ mode: "review", client_session_id: "invalid",
+      started_at: now.getTime(), ended_at: now.getTime(), answered: 1, correct: 1, skipped: 1, best_combo: 1, xp: 0 }] })).status).toBe(400);
     expect((await exportProfile(targetHeaders)).cards).toEqual([]);
     expect((await restore({ ...backup, schemaVersion: 1 })).status).toBe(200);
     expect((await exportProfile(targetHeaders)).talkAttempts).toEqual([]);

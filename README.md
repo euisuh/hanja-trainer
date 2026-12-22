@@ -2,27 +2,13 @@
 
 [![CI](https://github.com/euisuh/hanja-trainer/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/euisuh/hanja-trainer/actions/workflows/ci.yml)
 
+Practice Korean Hanja, Japanese Kanji and Mandarin Hanzi together with
+spaced repetition and real example sentences.
+
+**Try the [hosted app](https://hanja.uiseoya.com).** Guest practice and public
+dictionary endpoints are part of the pending 0.2.0 release.
+
 ![Landing page on desktop next to the Talk shadowing panel on a phone](docs/screenshots/hero.webp)
-
-Spaced-repetition trainer for Chinese-origin characters, taught across three
-tracks at once: Korean Hanja (한자능력검정), Japanese Kanji (JLPT/漢検) and
-Chinese Hanzi (HSK/通用规范汉字表). The same character is shown with its shared
-core meaning and its three readings, so the tracks reinforce each other. It is a
-keyboard-first personal trainer with per-device profiles, mobile support, and a
-public read-only dictionary API. Use 1–4 to answer, Enter to advance, and Esc to pause. Example sentences come from real corpora and textbooks; none are
-AI-generated.
-
-The [hosted app](https://hanja.uiseoya.com) is on 0.1.0. Guest practice,
-the public API, and the embed are available in local builds of the upcoming 0.2.0 release. The new landing page has an
-English option and entry pages at `/hanja`, `/kanji`, and `/hanzi`. Practice
-screens use Korean.
-
-## Downloads
-
-The [latest GitHub release](https://github.com/euisuh/hanja-trainer/releases/latest)
-lists its available downloads. Starting with the upcoming 0.2.0 release, downloads include the CJK JSON dataset,
-an npm-installable dataset archive, and Anki and Pleco decks. A signed Android
-APK is included when release signing is enabled.
 
 ## How it works
 
@@ -36,6 +22,110 @@ labeled "authored for this app" on the card. Speech feedback runs in the
 browser. Recordings stay on the device. Automatic comparison requires local
 recognition and an installed language pack. Self-grading is available when
 automatic comparison is unavailable.
+
+## Public CJK data
+
+The web build publishes a roughly 1 MB `/datasets/cjk-v1.json` snapshot with
+characters, variants, readings, compounds, sentences, and structured license
+metadata. Source terms include Unicode data terms, CC BY-SA 4.0 for KANJIDIC2
+and Wiktionary, and CC BY 2.0 FR or CC0 for Tatoeba sentences. Follow the field
+and row attribution in [data/SOURCES.md](data/SOURCES.md). Dictionary endpoints
+allow approximately 120 requests per minute per client IP at each Cloudflare location.
+
+```sh
+curl http://localhost:8787/api/v1/characters/%E5%AD%B8
+```
+
+Use `/api/v1/search?reading=がく` to find canonical keys by reading.
+Korean search matches every listed Hanja sound (e.g. `적` for 籍). Japanese
+search accepts either kana script and ignores reading markers. Use kana for
+Japanese input. Mandarin search accepts tone
+marks, tone numbers, or bare pinyin and matches across tones.
+Use `/api/v1/characters?track=jp&level=N3` to list the first 100 entries for a
+JLPT level, then pass `nextAfter` as `after` to fetch the next page. Use
+`/api/v1/characters/學/compounds` to retrieve compounds with their source links.
+
+Each GitHub release includes a versioned `hanja-trainer-cjk-dataset-<version>.tgz`.
+Install a downloaded archive with `npm install ./hanja-trainer-cjk-dataset-<version>.tgz`
+and import the snapshot from `@hanja-trainer/cjk-dataset/cjk-v1.json`.
+The archive includes source attribution and the release changelog.
+
+The [OpenAPI definition](docs/openapi.yaml) is served at `/api/v1/openapi.yaml`.
+Open `/embed/` on the same deployment to try three cards.
+On a blog or dictionary page, load the module from a deployment that includes
+this release and pass it a canonical character key. The public API and embed
+module allow cross-origin requests. The hosted snippet will work after deployment.
+
+```html
+<script type="module" src="https://hanja.uiseoya.com/embed/hanja-card.js"></script>
+<hanja-card key="學"></hanja-card>
+```
+
+### Dictionary MCP server
+
+Register the server with your MCP client using the absolute path to this checkout.
+Set `HANJA_API_ORIGIN=http://localhost:8787` in the client’s server environment
+to use a local Worker while the hosted public API is pending release.
+
+```json
+{
+  "mcpServers": {
+    "hanja-dictionary": {
+      "command": "node",
+      "args": ["/path/to/hanja-trainer/scripts/dictionary-mcp.mjs"]
+    }
+  }
+}
+```
+
+The server exposes `lookup_reading`, `compounds`, and `level_list` over stdio.
+Results include the dictionary URL and its original attribution fields.
+No account or local study history is required.
+
+### Flashcards for Anki and Pleco
+
+Generate the release files with `npm run export:flashcards`. In Anki, use
+**File → Import** with the `cjk-v1-anki-*.txt` file for each track you want.
+Each deck prompts with a track-qualified character and shows its reading and gloss.
+If you imported an older unqualified deck, remove it before importing the new cards
+to avoid keeping both versions.
+In Pleco, import `cjk-v1-pleco.tsv` as a UTF-8 text flashcard file.
+Keep `CJK-SOURCES.md` with the files when sharing them.
+[Anki text import](https://docs.ankiweb.net/manual/importing/text-files) ·
+[Pleco flashcard import](https://android.pleco.com/manual/240/flash.html)
+
+## Development
+
+Try it locally in about a minute: no Cloudflare account, the placeholder D1 ID is fine for `wrangler dev`. Run the commands below. For remote hosting see [Deploy your own](docs/deploy.md).
+
+```sh
+npm ci
+npx wrangler d1 migrations apply hanja --local
+npm run seed:local
+npm run dev
+```
+
+`npm run dev` builds the SPA, then starts `wrangler dev`. The SPA and API share
+one origin; verify the Worker with `curl http://localhost:8787/api/health`.
+
+### Profile privacy and progress
+
+Profile names are visible to signed-in or trusted devices. Guest profiles expire
+after seven days of inactivity or 30 days from creation. Export your learning
+data from Settings before signing in or before the guest profile expires. On
+Android and iOS, export opens the system share sheet. Once signed in to the
+destination profile, import the JSON in Settings. Backups include character schedules and history, session
+summaries, Talk progress, placement, curriculum completion, and preferences.
+Imports accept both backup versions up to 16 MiB and keep higher-repetition
+schedules. Give the destination the same curriculum content before restoring.
+Offline answers pending on the device are available for separate download when a
+guest reaches its write limit. See [operations](docs/operations.md#profile-list-privacy-and-guest-accounts).
+
+### Install the web app
+
+Use your browser’s install or Add to Home Screen option. After the first online
+visit, the app shell can reload offline. Loading profiles, fetching new cards,
+and syncing queued answers require a connection.
 
 ## Screenshots
 
@@ -93,20 +183,6 @@ only shows then), run `node scripts/capture-readme-screenshots.mjs`; usage is in
 the script header. Local D1 only; the microphone and speech recognition are
 stubbed so the shadowing panel can be captured headlessly.
 
-## Status and limits
-
-- The app interface is in Korean. Curriculum readings cover all three tracks.
-- About 160 authored Talk lines (listed in `data/conversation/audio-todo.json`)
-  have no generated audio yet; the card falls back to the browser's
-  `speechSynthesis` voice, which varies by device and can be absent.
-- Speech feedback compares the recognizer's transcript with the target line. It
-  is a text diff, not a pronunciation or pitch-accent score.
-- Guest accounts are per-visitor sandboxes: a fresh profile per browser, kept
-  7 days. Guests can export progress and restore it from a regular profile.
-  Progress backups use compact JSON. Exports and imports use the same 12 MiB limit.
-- The mobile wrappers build in CI but are not published to any store.
-- Open items are tracked in [GitHub issues](https://github.com/euisuh/hanja-trainer/issues).
-
 ## Tech stack
 
 - Cloudflare Workers (API and static assets), D1 (SQLite) and R2 (cached audio)
@@ -131,85 +207,19 @@ stubbed so the shadowing panel can be captured headlessly.
 Code is MIT (`LICENSE`). Data keeps its source licenses: see `NOTICE` and
 `data/SOURCES.md`.
 
-## Public CJK data
+## Status and limits
 
-The web build publishes a roughly 1 MB `/datasets/cjk-v1.json` snapshot with
-characters, variants, readings, compounds, sentences, and structured license
-metadata. Source terms include Unicode data terms, CC BY-SA 4.0 for KANJIDIC2
-and Wiktionary, and CC BY 2.0 FR or CC0 for Tatoeba sentences. Follow the field
-and row attribution in [data/SOURCES.md](data/SOURCES.md).
-
-```sh
-curl http://localhost:8787/api/v1/characters/%E5%AD%B8
-```
-
-Use `/api/v1/search?reading=がく` to find canonical keys by reading.
-Korean search accepts the final Hanja sound (e.g. `교`). Japanese search accepts
-either kana script and ignores reading markers. Mandarin search accepts tone
-marks, tone numbers, or bare pinyin and matches across tones.
-Use `/api/v1/characters?track=jp&level=N3` to list the first 100 entries for a
-JLPT level, then pass `nextAfter` as `after` to fetch the next page. Use
-`/api/v1/characters/學/compounds` to retrieve compounds with their source links.
-
-Each GitHub release includes a versioned `hanja-trainer-cjk-dataset-<version>.tgz`.
-Install a downloaded archive with `npm install ./hanja-trainer-cjk-dataset-<version>.tgz`
-and import the snapshot from `@hanja-trainer/cjk-dataset/cjk-v1.json`.
-The archive includes source attribution and the release changelog.
-
-The [OpenAPI definition](docs/openapi.yaml) is served at `/api/v1/openapi.yaml`.
-On a blog or dictionary page, load the module from a deployment that includes
-this release and pass it a canonical character key. The public API and embed
-module allow cross-origin requests. The hosted snippet will work after deployment.
-
-```html
-<script type="module" src="https://hanja.uiseoya.com/embed/hanja-card.js"></script>
-<hanja-card key="學"></hanja-card>
-```
-
-### Flashcards for Anki and Pleco
-
-Generate the release files with `npm run export:flashcards`. In Anki, use
-**File → Import** with the `cjk-v1-anki-*.txt` file for each track you want.
-Each deck prompts with a track-qualified character and shows its reading and gloss.
-If you imported an older unqualified deck, remove it before importing the new cards
-to avoid keeping both versions.
-In Pleco, import `cjk-v1-pleco.tsv` as a UTF-8 text flashcard file.
-Keep `CJK-SOURCES.md` with the files when sharing them.
-[Anki text import](https://docs.ankiweb.net/manual/importing/text-files) ·
-[Pleco flashcard import](https://android.pleco.com/manual/240/flash.html)
-
-## Development
-
-Try it locally in about a minute: no Cloudflare account, the placeholder D1 ID is fine for `wrangler dev`. Run the commands below. For remote hosting see [Deploy your own](docs/deploy.md).
-
-```sh
-npm ci
-npx wrangler d1 migrations apply hanja --local
-npm run seed:local
-npm run dev
-```
-
-`npm run dev` builds the SPA, then starts `wrangler dev`. The SPA and API share
-one origin; verify the Worker with `curl http://localhost:8787/api/health`.
-
-### Profile privacy and progress
-
-Profile names are visible to signed-in or trusted devices. Guest profiles expire
-after seven days of inactivity or 30 days from creation. Export your learning
-data from Settings before signing in or before the guest profile expires. On
-Android and iOS, export opens the system share sheet. Once signed in to the
-destination profile, import the JSON in Settings. Backups include character schedules and history, session
-summaries, Talk progress, placement, curriculum completion, and preferences.
-Imports accept both backup versions up to 12 MiB and keep higher-repetition
-schedules. Give the destination the same curriculum content before restoring.
-Offline answers pending on the device are available for separate download when a
-guest reaches its write limit. See [operations](docs/operations.md#profile-list-privacy-and-guest-accounts).
-
-### Install the web app
-
-Use your browser’s install or Add to Home Screen option. After the first online
-visit, the app shell can reload offline. Loading profiles, fetching new cards,
-and syncing queued answers require a connection.
+- The app interface is in Korean. Curriculum readings cover all three tracks.
+- About 160 authored Talk lines (listed in `data/conversation/audio-todo.json`)
+  have no generated audio yet; the card falls back to the browser's
+  `speechSynthesis` voice, which varies by device and can be absent.
+- Speech feedback compares the recognizer's transcript with the target line. It
+  is a text diff, not a pronunciation or pitch-accent score.
+- Guest accounts are per-visitor sandboxes: a fresh profile per browser, kept
+  7 days. Guests can export progress and restore it from a regular profile.
+  Progress backups use compact JSON. Exports over the 16 MiB restore limit carry an HTTP warning.
+- The mobile wrappers build in CI but are not published to any store.
+- Open items are tracked in [GitHub issues](https://github.com/euisuh/hanja-trainer/issues).
 
 ## Mobile (Capacitor)
 

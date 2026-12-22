@@ -483,24 +483,27 @@ export async function recoverAdminPin(
   db: D1Database,
   profileId: number,
   code: unknown,
+  pin: unknown,
   now: number,
   derive = derivePinHash,
 ): Promise<string> {
-  let secret = "";
+  if (!isPin(pin)) throw new PinError(400, "invalid_replacement_pin", "Replacement PIN must be exactly 4 digits");
+  let replacement: Awaited<ReturnType<typeof createPinCredentials>> | undefined;
   return authenticate(db, profileId, "recovery", code, now, async (record) => {
-    secret ||= `${RECOVERED_SECRET_PREFIX}${base64(randomBytes(32))}`;
+    replacement ??= await createPinCredentials(pin, derive);
     const result = await db.prepare(`
-      UPDATE profile SET pin_hash = NULL, pin_salt = NULL, pin_iterations = NULL,
-        pin_secret = ?1, recovery_hash = NULL, recovery_salt = NULL, recovery_iterations = NULL,
-        pin_failures = 0, pin_locked_until = NULL, updated_at = ?2
-      WHERE id = ?3 AND is_admin = 1 AND pin_hash = ?4 AND pin_secret = ?5
-        AND recovery_hash = ?6 AND recovery_salt = ?7 AND recovery_iterations = ?8
-        AND pin_failures = ?9 AND pin_locked_until IS ?10
+      UPDATE profile SET pin_hash = ?1, pin_salt = ?2, pin_iterations = ?3,
+        pin_secret = ?4, recovery_hash = NULL, recovery_salt = NULL, recovery_iterations = NULL,
+        pin_failures = 0, pin_locked_until = NULL, updated_at = ?5
+      WHERE id = ?6 AND is_admin = 1 AND pin_hash = ?7 AND pin_secret = ?8
+        AND recovery_hash = ?9 AND recovery_salt = ?10 AND recovery_iterations = ?11
+        AND pin_failures = ?12 AND pin_locked_until IS ?13
     `).bind(
-      secret, now, record.id, record.pin_hash, record.pin_secret,
+      replacement.hash, replacement.salt, replacement.iterations, replacement.secret,
+      now, record.id, record.pin_hash, record.pin_secret,
       record.recovery_hash, record.recovery_salt, record.recovery_iterations,
       record.pin_failures, record.pin_locked_until,
     ).run();
-    return result.meta.changes === 1 ? createSessionToken(profileId, secret, now) : null;
+    return result.meta.changes === 1 ? createSessionToken(profileId, replacement.secret, now) : null;
   }, derive);
 }

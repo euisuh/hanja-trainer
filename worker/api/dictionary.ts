@@ -3,11 +3,6 @@ import { toHiragana } from "../../shared/kana";
 import type { Track } from "../../shared/types";
 
 const toneGroups = { a: "āáǎà", e: "ēéěè", i: "īíǐì", o: "ōóǒò", u: "ūúǔù", v: "üǖǘǚǜ" };
-const tonelessPinyin = Object.entries(toneGroups).reduce(
-  (sql, [plain, marked]) => [...marked].reduce((expr, letter) => `replace(${expr}, '${letter}', '${plain}')`, sql),
-  "ct.cn_pinyin",
-);
-
 export function normalizeReading(reading: string) {
   const kana = toHiragana(reading.normalize("NFKC").trim()).replace(/^-+|-+$/gu, "");
   const pinyin = kana.toLowerCase().replace(/u:/gu, "ü");
@@ -21,12 +16,10 @@ export function normalizeReading(reading: string) {
 export async function searchReadings(db: D1Database, reading: string) {
   const katakana = reading.replace(/[ぁ-ゖ]/gu, (kana) => String.fromCharCode(kana.charCodeAt(0) + 0x60));
   const { results } = await db.prepare(`
-    SELECT DISTINCT c.key, c.meaning_en AS meaningEn
-    FROM character_tracks ct JOIN characters c ON c.id = ct.character_id
-    WHERE ct.kr_reading = ?1 OR substr(rtrim(ct.kr_reading), -length(?1) - 1) = ' ' || ?1
-      OR ${tonelessPinyin} = ?1
-      OR instr('・' || replace(ct.jp_on, '-', '') || '・', '・' || ?2 || '・') > 0
-      OR instr('・' || replace(ct.jp_kun, '-', '') || '・', '・' || ?1 || '・') > 0
+    SELECT c.key, c.meaning_en AS meaningEn
+    FROM characters c JOIN (
+      SELECT DISTINCT character_id FROM reading_index WHERE normalized IN (?1, ?2)
+    ) matches ON matches.character_id = c.id
     ORDER BY c.key LIMIT 50
   `).bind(reading, katakana).all<{ key: string; meaningEn: string }>();
   return results;

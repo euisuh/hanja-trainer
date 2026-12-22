@@ -271,7 +271,7 @@ export const apiClient = {
   },
   pinState: (signal?: AbortSignal) => requestJson<PinStateResponse>("/api/pin/state", { signal }, true, false),
   unlockPin: async (profileId: number, pin: string) => keepSessionToken(await requestJson<{ unlocked: true; recoveryCode?: string; sessionToken?: string }>("/api/pin/unlock", { method: "POST", headers: credentialHeaders(), body: JSON.stringify({ profileId, pin }) }, true, false)),
-  recoverPin: async (profileId: number, code: string) => keepSessionToken(await requestJson<{ recovered: true; sessionToken?: string }>("/api/pin/recover", { method: "POST", headers: credentialHeaders(), body: JSON.stringify({ profileId, code }) }, true, false)),
+  recoverPin: async (profileId: number, code: string, pin: string) => keepSessionToken(await requestJson<{ recovered: true; sessionToken?: string }>("/api/pin/recover", { method: "POST", headers: credentialHeaders(), body: JSON.stringify({ profileId, code, pin }) }, true, false)),
   setPin: (pin: string, currentPin?: string) => requestJson<{ enabled: true; recoveryCode?: string }>("/api/pin", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ pin, ...(currentPin ? { currentPin } : {}) }) }),
   removePin: (currentPin: string) => requestJson<{ enabled: false }>("/api/pin", { method: "DELETE", headers: { "content-type": "application/json" }, body: JSON.stringify({ currentPin }) }),
 };

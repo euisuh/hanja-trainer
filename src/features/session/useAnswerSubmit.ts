@@ -28,6 +28,7 @@ const reviews = createOutbox<SubmitReviewRequest, SubmitReviewResponse>({
   invalidStoredCode: "invalid_stored_review",
   batchSize: MAX_REVIEW_BATCH_SIZE,
   maxPending: 500,
+  timestampOf: (input) => input.answeredAt ? Date.parse(input.answeredAt) : Number.MAX_SAFE_INTEGER,
   sessionOf: (input) => input.sessionId,
   rejectionMarksFailure: true,
   send: async (profileId, inputs) => {

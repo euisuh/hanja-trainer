@@ -19,7 +19,8 @@ vi.mock("@capacitor/app", () => ({
 
 const writeFile = vi.hoisted(() => vi.fn());
 const share = vi.hoisted(() => vi.fn());
-vi.mock("@capacitor/filesystem", () => ({ Filesystem: { writeFile }, Directory: { Cache: "CACHE" }, Encoding: { UTF8: "utf8" } }));
+const rmdir = vi.hoisted(() => vi.fn());
+vi.mock("@capacitor/filesystem", () => ({ Filesystem: { writeFile, rmdir }, Directory: { Cache: "CACHE" }, Encoding: { UTF8: "utf8" } }));
 vi.mock("@capacitor/share", () => ({ Share: { share } }));
 
 it("treats native share cancellation as returning from the sheet", async () => {
@@ -28,6 +29,7 @@ it("treats native share cancellation as returning from the sheet", async () => {
   share.mockRejectedValueOnce(new Error("Share canceled"));
   const { shareBackup } = await import("./shareBackup");
   await expect(shareBackup("{}")).resolves.toBeUndefined();
+  expect(rmdir).toHaveBeenLastCalledWith({ path: expect.stringMatching(/^hanja-progress-/u), directory: "CACHE", recursive: true });
 });
 
 it.each(["android", "ios"])("shares a UTF-8 cache file on %s", async (platform) => {
@@ -35,8 +37,9 @@ it.each(["android", "ios"])("shares a UTF-8 cache file on %s", async (platform) 
   writeFile.mockResolvedValueOnce({ uri: "file:///cache/hanja-progress.json" });
   const { shareBackup } = await import("./shareBackup");
   await shareBackup('{"name":"學"}');
-  expect(writeFile).toHaveBeenCalledWith({ path: "hanja-progress.json", data: '{"name":"學"}', directory: "CACHE", encoding: "utf8" });
+  expect(writeFile).toHaveBeenLastCalledWith({ path: expect.stringMatching(/^hanja-progress-[^/]+\/hanja-progress\.json$/u), recursive: true, data: '{"name":"學"}', directory: "CACHE", encoding: "utf8" });
   expect(share).toHaveBeenCalledWith({ files: ["file:///cache/hanja-progress.json"] });
+  expect(rmdir).toHaveBeenLastCalledWith({ path: expect.stringMatching(/^hanja-progress-/u), directory: "CACHE", recursive: true });
 });
 
 const TOKEN_KEY = "hanja-trainer:session-token";

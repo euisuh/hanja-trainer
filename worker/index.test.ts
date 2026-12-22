@@ -15,6 +15,7 @@ describe.each(["/api/v1/openapi.yaml", "/embed/hanja-card.js"])("%s", (path) => 
     })));
     const env: Env = {
       ASSETS: { fetch, connect: () => { throw new Error("Unexpected socket access"); } },
+      DICTIONARY_LIMIT: { limit: async () => ({ success: true }) },
       get DB(): D1Database { throw new Error("Unexpected database access"); },
       get AUDIO(): R2Bucket { throw new Error("Unexpected audio access"); },
     };

@@ -11,7 +11,7 @@ import { useSettings } from "../features/settings/useSettings";
 import { useActiveProfile } from "../features/profile/ProfileContext";
 import { PinSettings } from "../features/pin/PinSettings";
 import { shareBackup } from "../platform/shareBackup";
-import { ApiClientError, apiClient } from "../lib/apiClient";
+import { apiClient } from "../lib/apiClient";
 import { trackThemes } from "../features/tracks/trackTheme";
 import type { Track } from "../../shared/types";
 import "../features/pin/pin.css";
@@ -42,9 +42,7 @@ export function SettingsScreen() {
       await shareBackup(JSON.stringify(data));
     } catch (error) {
       if (error instanceof DOMException && error.name === "AbortError") return;
-      setExportError(error instanceof ApiClientError && error.code === "backup_too_large"
-        ? "학습 기록이 가져오기 한도(12 MiB)를 초과해 내보낼 수 없습니다."
-        : "학습 기록을 내보내지 못했습니다. 다시 시도해 주세요.");
+      setExportError("학습 기록을 내보내지 못했습니다. 다시 시도해 주세요.");
     } finally {
       setExporting(false);
     }
@@ -95,7 +93,7 @@ export function SettingsScreen() {
               if (file) void restoreLearningData(file);
             }} /></label>}
             {importStatus === "done" && <p role="status">학습 기록을 가져왔습니다.</p>}
-            {importStatus === "error" && <p role="alert">학습 기록을 가져오지 못했습니다. 백업 파일과 용량을 확인해 주세요.</p>}
+            {importStatus === "error" && <p role="alert">학습 기록을 가져오지 못했습니다. 백업 파일과 가져오기 한도(16 MiB)를 확인해 주세요.</p>}
             {exportError && <p role="alert">{exportError}</p>}
             <PinSettings />
             {settings.isAdmin && <ProfileSettings />}

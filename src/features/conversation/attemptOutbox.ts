@@ -32,6 +32,7 @@ const attempts = createOutbox<SubmitConversationAttemptRequest, SubmitConversati
   invalidStoredCode: "invalid_stored_conversation_attempt",
   batchSize: MAX_REVIEW_BATCH_SIZE,
   maxPending: 500,
+  timestampOf: (input) => input.answeredAt,
   rejectionMarksFailure: true,
   send: async (profileId, inputs) => {
     const response = await apiClient.submitConversationAttempts(profileId, inputs);

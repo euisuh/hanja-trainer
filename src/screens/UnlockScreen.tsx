@@ -88,13 +88,14 @@ export function UnlockScreen({ lockedUntil: initialLockedUntil, onBack, onDemo, 
 
   async function recover(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (pendingRef.current || remaining || code.length !== 10) return;
+    const replacement = String(new FormData(event.currentTarget).get("replacement") ?? "");
+    if (pendingRef.current || remaining || code.length !== 10 || !/^\d{4}$/u.test(replacement)) return;
     pendingRef.current = true;
     setPending(true);
     setError("");
     setAnnouncement("");
     try {
-      await apiClient.recoverPin(profile.id, code);
+      await apiClient.recoverPin(profile.id, code, replacement);
       await onUnlock();
     } catch (caught) {
       const wait = caught instanceof ApiClientError ? caught.retryAfter : undefined;
@@ -135,7 +136,10 @@ export function UnlockScreen({ lockedUntil: initialLockedUntil, onBack, onDemo, 
               spellCheck={false}
               value={code}
             />
-            <button className="pin-action" disabled={pending || Boolean(remaining) || code.length !== 10} type="submit">PIN 해제</button>
+            <label htmlFor="replacement-pin">새 4자리 PIN</label>
+            <input id="replacement-pin" name="replacement" type="password" inputMode="numeric" autoComplete="new-password"
+              pattern="[0-9]{4}" maxLength={4} required disabled={pending || Boolean(remaining)} />
+            <button className="pin-action" disabled={pending || Boolean(remaining) || code.length !== 10} type="submit">PIN 재설정</button>
             <button className="pin-action pin-action--secondary" disabled={pending} onClick={() => { setRecovering(false); setCode(""); setError(""); }} type="button">PIN 입력으로 돌아가기</button>
           </form>
         ) : (

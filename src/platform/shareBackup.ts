@@ -5,11 +5,15 @@ import { Share } from "@capacitor/share";
 export async function shareBackup(json: string) {
   const path = "hanja-progress.json";
   if (Capacitor.isNativePlatform()) {
-    const { uri } = await Filesystem.writeFile({ path, data: json, directory: Directory.Cache, encoding: Encoding.UTF8 });
+    const cacheFolder = `hanja-progress-${crypto.randomUUID()}`;
+    const cachePath = `${cacheFolder}/${path}`;
+    const { uri } = await Filesystem.writeFile({ path: cachePath, recursive: true, data: json, directory: Directory.Cache, encoding: Encoding.UTF8 });
     try {
       await Share.share({ files: [uri] });
     } catch (error) {
       if (!(error instanceof Error && /cancel/iu.test(error.message))) throw error;
+    } finally {
+      await Filesystem.rmdir({ path: cacheFolder, directory: Directory.Cache, recursive: true });
     }
     return;
   }
