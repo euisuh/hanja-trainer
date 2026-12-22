@@ -137,9 +137,9 @@ export async function readPinRecord(db: D1Database, profileId: number): Promise<
 
 export async function listProfiles(db: D1Database): Promise<PublicProfile[]> {
   const result = await db.prepare(`
-    SELECT id, name, pin_hash IS NOT NULL AS has_pin, is_admin
+    SELECT id, name, pin_hash IS NOT NULL OR COALESCE(pin_secret LIKE ?1, 0) AS has_pin, is_admin
     FROM profile WHERE is_demo = 0 ORDER BY id
-  `).all<{ id: number; name: string; has_pin: number; is_admin: number }>();
+  `).bind(`${RECOVERED_SECRET_PREFIX}%`).all<{ id: number; name: string; has_pin: number; is_admin: number }>();
   return result.results.map((profile) => ({
     id: profile.id,
     name: profile.name,
@@ -305,7 +305,7 @@ export async function resolveSession(db: D1Database, credentials: SessionCredent
   // A rejected cookie may fall back only to its own profile (an expired owner
   // session); a stale demo or other profile's credential never lands on the owner.
   if (parsed && parsed.profileId !== only?.id) return null;
-  return only && !only.pin_hash ? only : null;
+  return only && !only.pin_hash && !only.pin_secret?.startsWith(RECOVERED_SECRET_PREFIX) ? only : null;
 }
 
 // demo_active_at and created_at are written only from the Worker clock (worker/api/demo.ts).
@@ -373,9 +373,10 @@ export async function selectProfile(db: D1Database, profileId: number, now: numb
   let record = await readPinRecord(db, profileId);
   // A demo sandbox is reachable only through the token minted for its visitor.
   if (record.is_demo) throw new PinError(404, "profile_not_found", "Profile was not found");
-  if (record.pin_hash) throw new PinError(401, "pin_required", "Profile PIN is required");
+  if (record.pin_hash || record.pin_secret?.startsWith(RECOVERED_SECRET_PREFIX)) throw new PinError(401, "pin_required", "Profile PIN or recovery session is required");
   if (!await adminCanAuthenticate(db, record)) throw new PinError(409, "admin_pin_required", "Admin PIN is required while multiple profiles exist");
   record = await ensureSessionSecret(db, record, now);
+  if (record.pin_hash || record.pin_secret?.startsWith(RECOVERED_SECRET_PREFIX)) throw new PinError(401, "pin_required", "Profile PIN or recovery session is required");
   return createSessionToken(profileId, record.pin_secret!, now);
 }
 

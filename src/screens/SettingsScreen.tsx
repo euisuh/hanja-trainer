@@ -21,6 +21,16 @@ export function SettingsScreen() {
   const [retestError, setRetestError] = useState("");
   const [exporting, setExporting] = useState(false);
   const [exportError, setExportError] = useState(false);
+  const [importStatus, setImportStatus] = useState<"idle" | "pending" | "done" | "error">("idle");
+  async function restoreLearningData(file: File) {
+    setImportStatus("pending");
+    try {
+      await settings.flush();
+      await apiClient.importLearningData(file);
+      settings.retry();
+      setImportStatus("done");
+    } catch { setImportStatus("error"); }
+  }
   async function downloadLearningData() {
     setExporting(true);
     setExportError(false);
@@ -83,6 +93,13 @@ export function SettingsScreen() {
               {retestError && <p role="alert">{retestError}</p>}
             </section>
             <button className="settings-about-link" disabled={exporting} onClick={() => void downloadLearningData()} type="button">{exporting ? "학습 기록 준비 중…" : "학습 기록 내보내기"}</button>
+            <label>학습 기록 가져오기 <input accept=".json,application/json" disabled={importStatus === "pending"} type="file" onChange={(event) => {
+              const file = event.currentTarget.files?.[0];
+              event.currentTarget.value = "";
+              if (file) void restoreLearningData(file);
+            }} /></label>
+            {importStatus === "done" && <p role="status">학습 기록을 가져왔습니다.</p>}
+            {importStatus === "error" && <p role="alert">학습 기록을 가져오지 못했습니다. 백업 파일과 용량을 확인해 주세요.</p>}
             {exportError && <p role="alert">학습 기록을 내보내지 못했습니다. 다시 시도해 주세요.</p>}
             <PinSettings />
             {settings.isAdmin && <ProfileSettings />}

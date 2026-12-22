@@ -11,6 +11,11 @@ describe("session summary validation", () => {
     expect(parseSessionRequest({ ...valid, sessionId: undefined }, now)).toEqual({ ...valid, sessionId: undefined });
   });
 
+  it("clamps clock skew for regular account submissions", () => {
+    const future = { ...valid, startedAt: "2099-01-01T00:00:00Z", endedAt: "2099-01-01T00:01:00Z" };
+    expect(parseSessionRequest(future, now, true)).toEqual({ ...valid, startedAt: valid.endedAt, endedAt: valid.endedAt });
+  });
+
   it.each([
     { ...valid, mode: "speaking" },
     { ...valid, sessionId: "" },

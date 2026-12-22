@@ -4,6 +4,7 @@ import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { afterEach, describe, expect, it } from "vitest";
 import type { CharacterDetailResponse, CreateSessionRequest, DueReviewsResponse, ProfileResponse, StartSessionResponse, SubmitConversationAttemptRequest, SubmitReviewRequest, SubmitReviewResponse } from "../../shared/api";
 import { emitSeedSql, parseSeed } from "../../scripts/seed";
+import { createSessionToken, randomSecret } from "../auth/pin";
 import { ScheduleConflict } from "../db/scheduleConflict";
 import { applyMigrations } from "../test/schema";
 import { getStats } from "./stats";
@@ -124,6 +125,19 @@ describe("review and session API", () => {
     expect(fixture.sqlite.prepare("SELECT COUNT(*) AS count FROM review_log").get()).toEqual({ count: 2 });
   });
 
+  it("returns retryable 503 when review schedules keep conflicting", async () => {
+    const fixture = setup(); databases.push(fixture.sqlite);
+    // SAFETY: All non-batch methods use the existing SQLite D1 test adapter.
+    const racingDb = Object.create(fixture.env.DB) as D1Database;
+    racingDb.batch = async () => { throw new Error("NOT NULL constraint failed: review_states.reps"); };
+    const response = await post("/api/reviews/batch", [{
+      sessionId: "conflict", cardIndex: 0, characterKey: "金", track: "kr",
+      correct: true, skipped: false, elapsedMs: 1000, mode: "review",
+    }], { ...fixture.env, DB: racingDb });
+    expect(response.status).toBe(503);
+    expect(await response.json()).toMatchObject({ error: { code: "schedule_conflict" } });
+  });
+
   it("exposes multilingual dictionary entries without a profile session", async () => {
     const fixture = setup(); databases.push(fixture.sqlite);
     fixture.sqlite.prepare("UPDATE profile SET pin_hash = 'locked' WHERE id = 1").run();
@@ -155,11 +169,70 @@ describe("review and session API", () => {
     expect(body).not.toContain("private-guest");
     expect(body).not.toMatch(/pin_|recovery_|secret/u);
     expect(JSON.parse(body)).toMatchObject({
-      schemaVersion: 1, profile: { id: 1 }, cards: [{ character_key: "金", reps: 1 }],
+      schemaVersion: 2, profile: { xp: 10 }, cards: [{ character_key: "金", reps: 1 }],
       reviews: [{ session_id: "owner-review" }], sessions: [{ mode: "review" }],
     });
     fixture.sqlite.prepare("UPDATE profile SET pin_hash = 'locked' WHERE id = 1").run();
     expect((await routeApiRequest(new Request("https://test/api/export"), fixture.env)).status).toBe(401);
+  });
+
+  it("restores portable Talk and study records into another profile without duplicating history", async () => {
+    const fixture = setup(); databases.push(fixture.sqlite);
+    const { sqlite, env } = fixture;
+    const now = new Date();
+    const { chunkId, unitId } = conversationChunk(sqlite);
+    sqlite.prepare("UPDATE conv_chunks SET key = 'repeat-please' WHERE id = ?").run(chunkId);
+    sqlite.prepare("INSERT INTO conv_templates (key, unit_id, ord, ja_template, kana_template, cue_ko, register, slots) VALUES ('repeat', ?, 1, '___を', '___を', '말하기', 'polite', '[]')").run(unitId);
+    sqlite.exec(`
+      UPDATE profile SET appearance = 'notebook', sound_mode = 'off' WHERE id = 1;
+      INSERT INTO conv_template_states (profile_id, template_id, stability, difficulty, elapsed_days, scheduled_days, reps, lapses, state, due)
+        SELECT 1, id, 1, 5, 0, 1, 2, 0, 2, 1800000000000 FROM conv_templates;
+      INSERT INTO conv_checkins (profile_id, unit_id, at, note) SELECT 1, id, 1800000000000, '연습' FROM conv_units;
+      INSERT INTO curriculum_unit_completion_members (profile_id, unit_id, character_id, completed_at)
+        SELECT 1, unit_id, character_id, 1800000000000 FROM curriculum_unit_members LIMIT 1;
+      INSERT INTO placement_results (profile_id, track, level_ord, level_badge, accuracy, detail, taken_at)
+        WITH RECURSIVE positions(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM positions WHERE n < 251)
+        SELECT 1, 'kr', 1, '8급', 50, 'placement', 1800000000000 + n FROM positions;
+      INSERT INTO placement_results (profile_id, track, level_ord, level_badge, accuracy, detail, taken_at)
+        SELECT profile_id, track, level_ord, level_badge, accuracy, detail, taken_at FROM placement_results WHERE id = 1;
+    `);
+    await submitConversationAttemptBatch(env.DB, 1, [{ clientAttemptId: "talk-portable", chunkId, role: "say", grade: "good", answeredAt: now.getTime() }], now);
+    await submitReview(env.DB, 1, { sessionId: "portable", cardIndex: 0, characterKey: "金", track: "kr", correct: true, skipped: false, elapsedMs: 1000, mode: "review" }, now);
+    await createSession(env.DB, 1, { sessionId: "portable", mode: "review", startedAt: now.toISOString(), endedAt: now.toISOString(), answered: 1, correct: 1, skipped: 0, bestCombo: 1, xp: 10 }, now);
+    const secret = randomSecret();
+    const target = Number(sqlite.prepare("INSERT INTO profile (name, pin_secret) VALUES ('Target', ?)").run(secret).lastInsertRowid);
+    const auth = async (id: number) => {
+      const token = await createSessionToken(id, secret, now.getTime());
+      return { authorization: `Bearer ${token}`, "x-hanja-profile-id": String(id) };
+    };
+    const targetHeaders = await auth(target);
+    const exportProfile = async (headers: HeadersInit) => {
+      const response = await routeApiRequest(new Request("https://test/api/export", { headers }), env, now.getTime());
+      expect(response.status).toBe(200);
+      return response.json<{ placements: unknown[]; cards: unknown[]; talkAttempts: unknown[] }>();
+    };
+    sqlite.prepare("UPDATE profile SET pin_secret = ?, pin_hash = 'test' WHERE id = 1").run(secret);
+    const backup = await exportProfile(await auth(1));
+    expect(backup).toMatchObject({
+      profile: { xp: 10, appearance: "notebook", sound_mode: "off" },
+      talkAttempts: [{ client_attempt_id: "talk-portable", chunk_key: "repeat-please" }],
+      talkChunks: [{ chunk_key: "repeat-please", reps: 1 }],
+      talkTemplates: [{ template_key: "repeat", reps: 2 }],
+      talkCheckins: [{ unit_ord: 1, note: "연습" }],
+      curriculumCompletions: [expect.objectContaining({ completed_at: 1800000000000 })],
+    });
+    expect(backup.placements).toHaveLength(252);
+    const restore = (body: unknown) => routeApiRequest(new Request("https://test/api/import", {
+      method: "POST", headers: targetHeaders, body: JSON.stringify(body),
+    }), env, now.getTime());
+    expect((await restore({ ...backup, schemaVersion: 1 })).status).toBe(200);
+    expect((await exportProfile(targetHeaders)).talkAttempts).toEqual([]);
+    expect((await restore(backup)).status).toBe(200);
+    expect((await restore(backup)).status).toBe(200);
+    expect(await exportProfile(targetHeaders)).toEqual(backup);
+    sqlite.prepare("UPDATE review_states SET reps = 9 WHERE profile_id = ?").run(target);
+    expect((await restore(backup)).status).toBe(200);
+    expect((await exportProfile(targetHeaders)).cards).toMatchObject([{ reps: 9 }]);
   });
 
   it("persists identical Good schedules regardless of answer speed across batch replay", async () => {

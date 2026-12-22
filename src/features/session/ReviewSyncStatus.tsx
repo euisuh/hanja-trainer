@@ -1,16 +1,19 @@
+import { Link } from "react-router-dom";
 import { useActiveProfile } from "../profile/ProfileContext";
-import { discardRejectedReviews, exportRejectedReviews, useReviewSyncStatus } from "./useAnswerSubmit";
+import { discardRejectedReviews, exportPendingReviews, exportRejectedReviews, useReviewSyncStatus } from "./useAnswerSubmit";
 
 export function ReviewSyncStatus() {
   const { id: profileId } = useActiveProfile();
   const { pendingCount, rejectedCount, failed, errorCode, retry } = useReviewSyncStatus();
   if (pendingCount === 0 && rejectedCount === 0) return null;
 
-  function downloadRejected() {
-    const url = URL.createObjectURL(new Blob([exportRejectedReviews(profileId)], { type: "application/json" }));
+  const quotaReached = errorCode === "demo_quota";
+
+  function downloadRecords(includePending = false) {
+    const url = URL.createObjectURL(new Blob([includePending ? exportPendingReviews(profileId) : exportRejectedReviews(profileId)], { type: "application/json" }));
     const link = document.createElement("a");
     link.href = url;
-    link.download = `hanja-rejected-reviews-${profileId}.json`;
+    link.download = `hanja-${includePending ? "pending" : "rejected"}-reviews-${profileId}.json`;
     link.click();
     URL.revokeObjectURL(url);
   }
@@ -24,13 +27,15 @@ export function ReviewSyncStatus() {
   return (
     <aside aria-live="polite" className="review-sync-status" role="status">
       <span>
-        {pendingCount > 0 && (failed ? `학습 기록 ${pendingCount}건의 저장을 다시 시도합니다. ` : `학습 기록 ${pendingCount}건을 동기화 중입니다. `)}
+        {quotaReached && "게스트 저장 한도에 도달했습니다. " }
+        {!quotaReached && pendingCount > 0 && (failed ? `학습 기록 ${pendingCount}건의 저장을 다시 시도합니다. ` : `학습 기록 ${pendingCount}건을 동기화 중입니다. `)}
         {rejectedCount > 0 && `저장하지 못한 학습 기록 ${rejectedCount}건을 보관 중입니다.`}
         {errorCode && <code>{errorCode}</code>}
       </span>
-      {failed && pendingCount > 0 && <button onClick={retry} type="button">지금 재시도</button>}
+      {failed && !quotaReached && pendingCount > 0 && <button onClick={retry} type="button">지금 재시도</button>}
       {rejectedCount > 0 && <details><summary>보관 기록 살펴보기</summary><pre>{exportRejectedReviews(profileId)}</pre></details>}
-      {rejectedCount > 0 && <button onClick={downloadRejected} type="button">기록 내보내기</button>}
+      {quotaReached && <><Link to="/settings">설정에서 학습 기록 내보내기</Link><button onClick={() => downloadRecords(true)} type="button">미저장 학습 기록 내보내기</button></>}
+      {rejectedCount > 0 && <button onClick={() => downloadRecords()} type="button">기록 내보내기</button>}
       {rejectedCount > 0 && <button onClick={discardRejected} type="button">보관 기록 삭제</button>}
     </aside>
   );

@@ -140,7 +140,7 @@ describe("demo sandbox", () => {
       method: "POST", cookie: guest.cookie, profileId: guest.id,
       body: { sessionId: "far-future", mode: "lesson", startedAt: "2099-01-01T00:00:00.000Z", endedAt: "2099-01-01T00:10:00.000Z", answered: 1, correct: 1, skipped: 0, bestCombo: 1, xp: 10 },
     }), env, NOW);
-    expect(posted.status).toBe(200);
+    expect(posted.status).toBe(400);
     sqlite.prepare("UPDATE profile SET updated_at = ? WHERE id = ?").run(Date.parse("2099-01-01"), guest.id);
     const idle = NOW + GUEST_IDLE_MS + 1;
     expect((await routeApiRequest(request("/api/health", { cookie: guest.cookie }), env, idle)).status).not.toBe(200);

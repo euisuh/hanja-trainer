@@ -23,6 +23,7 @@ class FakeRecorder {
   stop() { this.state = "inactive"; this.ondataavailable?.({ data: new Blob(["x"]) }); this.onstop?.(); }
 }
 class FakeRecognition {
+  static async available() { return "available"; }
   processLocally = false;
   lang = ""; interimResults = false; maxAlternatives = 1;
   onresult: ((event: { results: Array<Array<{ transcript: string }>> }) => void) | null = null;
@@ -99,7 +100,7 @@ describe("shadowing flow", () => {
 
   it("never starts a recognizer that cannot require local processing", async () => {
     const start = vi.fn();
-    vi.stubGlobal("SpeechRecognition", class { start = start; });
+    vi.stubGlobal("SpeechRecognition", class { static async available() { return "available"; } start = start; });
     await openShadow(vi.fn());
     expect(start).not.toHaveBeenCalled();
     expect(host.textContent).toContain("자동 비교를 쓸 수 없습니다");

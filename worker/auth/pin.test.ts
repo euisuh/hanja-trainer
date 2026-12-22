@@ -272,17 +272,23 @@ describe("device PIN", () => {
     expect(stored.pin_secret).not.toBe(before.pin_secret);
     expect((await routeApiRequest(request("/api/health", "GET", undefined, recoveredCookie), fixture.env, now)).status).toBe(200);
     expect((await routeApiRequest(request("/api/session/end", "POST", undefined, recoveredCookie), fixture.env, now)).status).toBe(200);
-    // The recovered, PIN-less admin is selectable only from the device that recovered it.
     expect((await routeApiRequest(request("/api/profiles/select", "POST", { profileId: 1 }), fixture.env, now)).status).toBe(403);
-    const selected = await routeApiRequest(request("/api/profiles/select", "POST", { profileId: 1 }, deviceCookie), fixture.env, now);
-    expect(selected.status).toBe(200);
-    const selectedCookie = cookie(selected);
-    expect((await routeApiRequest(request("/api/health", "GET", undefined, selectedCookie), fixture.env, now)).status).toBe(200);
-    expect((await routeApiRequest(request(`/api/profiles/${profileId}`, "DELETE", undefined, selectedCookie), fixture.env, now)).status).toBe(200);
+    expect((await routeApiRequest(request("/api/profiles/select", "POST", { profileId: 1 }, deviceCookie), fixture.env, now)).status).toBe(401);
+    const learner = await routeApiRequest(request("/api/profiles/select", "POST", { profileId }, deviceCookie), fixture.env, now);
+    expect(learner.status).toBe(200);
+    const learnerCookie = cookie(learner);
+    expect((await routeApiRequest(request("/api/profiles/select", "POST", { profileId: 1 }, learnerCookie), fixture.env, now)).status).toBe(401);
+    expect((await routeApiRequest(request(`/api/profiles/${profileId}`, "DELETE", undefined, recoveredCookie), fixture.env, now)).status).toBe(200);
+    expect((await routeApiRequest(request("/api/health", "GET"), fixture.env, now)).status).toBe(401);
+    expect((await routeApiRequest(request("/api/profiles/select", "POST", { profileId: 1 }), fixture.env, now)).status).toBe(401);
 
     const reused = await routeApiRequest(request("/api/pin/recover", "POST", { profileId: 1, code: recoveryCode }), fixture.env, now);
     expect(reused.status).toBe(400);
     expect(await reused.json()).toMatchObject({ error: { code: "pin_not_set" } });
+    expect((await routeApiRequest(request("/api/pin", "POST", { pin: "4321" }, recoveredCookie), fixture.env, now)).status).toBe(200);
+    expect((await routeApiRequest(request("/api/health", "GET"), fixture.env, now)).status).toBe(401);
+    expect((await routeApiRequest(request("/api/health", "GET", undefined, recoveredCookie), fixture.env, now)).status).toBe(401);
+
   });
 
   it("shares failures and lockout between PIN and recovery attempts", async () => {

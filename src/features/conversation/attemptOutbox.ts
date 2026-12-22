@@ -48,4 +48,6 @@ export const retryPendingConversationAttempts = attempts.retry;
 export const setConversationAttemptProfile = attempts.setProfile;
 export const enqueuePendingConversationAttempt = attempts.enqueue;
 export const pendingConversationAttemptCount = attempts.pendingCount;
+export const useConversationAttemptStatus = attempts.useStatus;
+export const exportPendingConversationAttempts = attempts.exportPending;
 export const resetConversationAttemptOutboxForTests = attempts.resetForTests;

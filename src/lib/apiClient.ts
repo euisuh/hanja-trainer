@@ -30,7 +30,7 @@ export function isPermanentApiError(error: unknown): error is ApiClientError {
 
 export function retryDelayMs(error: unknown, attempt: number, random: () => number = Math.random): number | null {
   if (error instanceof DOMException && error.name === "AbortError") return null;
-  if (error instanceof ApiClientError && error.status !== 408 && error.status !== 429 && error.status < 500) return null;
+  if (error instanceof ApiClientError && (error.code === "demo_quota" || error.status !== 408 && error.status !== 429 && error.status < 500)) return null;
   if (!(error instanceof Error)) return null;
   const exponential = Math.min(300_000, 2_000 * 2 ** Math.max(0, Math.min(attempt, 20)));
   const jittered = Math.floor(exponential * (0.5 + Math.min(1, Math.max(0, random())) * 0.5));
@@ -247,6 +247,11 @@ export const apiClient = {
     return result;
   },
   exportLearningData: () => requestJson<unknown>("/api/export"),
+  importLearningData: async (file: File) => {
+    await requestJson<{ imported: true }>("/api/import", { method: "POST", headers: { "content-type": "application/json" }, body: file });
+    window.dispatchEvent(new Event(SETTINGS_UPDATED_EVENT));
+    window.dispatchEvent(new Event(PROFILE_UPDATED_EVENT));
+  },
   stats: (signal?: AbortSignal) => requestJson<StatsResponse>("/api/stats", { signal }),
   onboardingState: (signal?: AbortSignal, notifyAuth = true) => requestJson<OnboardingStateResponse>("/api/onboarding-state", { signal }, notifyAuth),
   clientConfig: (signal?: AbortSignal) => requestJson<unknown>("/api/client-config", { signal }, false, false),

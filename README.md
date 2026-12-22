@@ -121,14 +121,31 @@ Code is MIT (`LICENSE`). Data keeps its source licenses: see `NOTICE` and
 
 ## Public CJK data
 
-The web build publishes `/datasets/cjk-v1.json` with characters, variants,
-readings, compounds, sentences, and source attribution. Look up an individual
-character through the [public API](docs/openapi.yaml).
+The web build publishes a roughly 1 MB `/datasets/cjk-v1.json` snapshot with
+characters, variants, readings, compounds, sentences, and structured license
+metadata. Source terms include Unicode data terms, CC BY-SA 4.0 for KANJIDIC2
+and Wiktionary, and CC BY 2.0 FR or CC0 for Tatoeba sentences. Follow the field
+and row attribution in [data/SOURCES.md](data/SOURCES.md).
+
+```sh
+curl https://hanja.uiseoya.com/api/v1/characters/%E5%AD%B8
+```
+
+The [OpenAPI definition](docs/openapi.yaml) is served at `/api/v1/openapi.yaml`.
+On a blog or dictionary page, load the module from a deployment that includes
+this release and pass it a canonical character key.
+
+```html
+<script type="module" src="https://hanja.uiseoya.com/embed/hanja-card.js"></script>
+<hanja-card key="學"></hanja-card>
+```
 
 ## Development
 
+Try it locally in about a minute: no Cloudflare account, the placeholder D1 ID is fine for `wrangler dev`. Run the commands below. For remote hosting see [Deploy your own](docs/deploy.md).
+
 ```sh
-npm install
+npm ci
 npx wrangler d1 migrations apply hanja --local
 npm run seed:local
 npm run dev
@@ -141,7 +158,13 @@ one origin; verify the Worker with `curl http://localhost:8787/api/health`.
 
 Profile names are visible to signed-in or trusted devices. Guest profiles expire
 after seven days of inactivity. Export your learning data from Settings before
-the guest profile expires. See [operations](docs/operations.md#profile-list-privacy-and-guest-accounts).
+the guest profile expires. Once signed in to the destination profile, import
+the JSON in Settings. Backups include character schedules and history, session
+summaries, Talk progress, placement, curriculum completion, and preferences.
+Imports accept both backup versions up to 6 MiB and keep higher-repetition
+schedules. Give the destination the same curriculum content before restoring.
+Offline answers pending on the device are available for separate download when a
+guest reaches its write limit. See [operations](docs/operations.md#profile-list-privacy-and-guest-accounts).
 
 ### Install the web app
 

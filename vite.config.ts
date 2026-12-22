@@ -17,6 +17,8 @@ export default defineConfig(({ mode }) => {
         generateBundle() {
           if (process.env.VITE_API_ORIGIN) return;
           this.emitFile({ type: "asset", fileName: "datasets/cjk-v1.json", source: JSON.stringify(exportCjk()) });
+          this.emitFile({ type: "asset", fileName: "api/v1/openapi.yaml", source: readFileSync("docs/openapi.yaml") });
+          this.emitFile({ type: "asset", fileName: "embed/hanja-card.js", source: readFileSync("scripts/hanja-card.js") });
         },
       },
       {

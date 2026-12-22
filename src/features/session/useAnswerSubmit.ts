@@ -8,6 +8,7 @@ import { createOutbox, type RejectedEntry } from "./outbox";
 export type RejectedReview = RejectedEntry;
 export type ReviewSyncStatus = { pendingCount: number; rejectedCount: number; failed: boolean; errorCode: string | null };
 
+/* oxlint-disable anti-slop/no-unknown-parameters, anti-slop/no-runtime-typeof, anti-slop/no-unsafe-dictionary-type, anti-slop/require-safety-comment-for-type-assertion -- Transport response validation before durable entries are removed. */
 function validReviewResponse(value: unknown): value is SubmitReviewResponse {
   if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
   const result = value as Record<string, unknown>;
@@ -17,6 +18,8 @@ function validReviewResponse(value: unknown): value is SubmitReviewResponse {
     && typeof result.difficulty === "number" && Number.isFinite(result.difficulty)
     && typeof result.dueLabel === "string";
 }
+
+/* oxlint-enable anti-slop/no-unknown-parameters, anti-slop/no-runtime-typeof, anti-slop/no-unsafe-dictionary-type, anti-slop/require-safety-comment-for-type-assertion */
 
 const reviews = createOutbox<SubmitReviewRequest, SubmitReviewResponse>({
   storageKey: "hanja-trainer:pending-reviews",
@@ -42,6 +45,7 @@ export const retryPendingReviews = reviews.retry;
 export const setAnswerSubmitProfile = reviews.setProfile;
 export const enqueuePendingReview = reviews.enqueue;
 export const pendingReviewCount = reviews.pendingCount;
+export const exportPendingReviews = reviews.exportPending;
 export const exportRejectedReviews = reviews.exportRejected;
 export const discardRejectedReviews = reviews.discardRejected;
 export const resetAnswerSubmitForTests = reviews.resetForTests;

@@ -3,6 +3,7 @@ name: Mobile builds
 # Run native builds only when something that reaches the apps changes.
 # Signing and store uploads are not here.
 on:
+  workflow_call:
   push:
     branches: [main]
     paths: &mobile-paths
@@ -37,14 +38,14 @@ jobs:
       ANDROID_SDK_ROOT: ${{ github.workspace }}/../.ci-cache/android-sdk
       GRADLE_USER_HOME: ${{ github.workspace }}/../.ci-cache/gradle
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 22
           package-manager-cache: false
-      - uses: actions/setup-java@v6
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6
         with:
           distribution: temurin
           java-version: 21
@@ -53,12 +54,16 @@ jobs:
           packages: platform-tools
       - run: npm ci
       # Same bundle as `npm run build:mobile`, syncing only the platform this runner builds.
-      - run: npx vite build && npx cap sync android
+      - run: |
+          npx vite build --mode mobile
+          test ! -e dist/client/sw.js
+          test ! -e dist/client/datasets
+          npx cap sync android
         env:
-          VITE_API_ORIGIN: https://hanja.uiseoya.com
+          VITE_API_ORIGIN: ${{ github.ref_type == 'tag' && 'https://hanja.uiseoya.com' || 'https://example.invalid' }}
       - run: ./gradlew assembleDebug --no-daemon
         working-directory: android
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: android-debug-apk
           path: android/app/build/outputs/apk/debug/*.apk
@@ -66,20 +71,25 @@ jobs:
           retention-days: 7
 
   ios:
+    if: github.ref_type != 'tag'
     runs-on: macos-latest
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 22
           package-manager-cache: false
       - run: npm ci
-      - run: npx vite build && npx cap sync ios
+      - run: |
+          npx vite build --mode mobile
+          test ! -e dist/client/sw.js
+          test ! -e dist/client/datasets
+          npx cap sync ios
         env:
-          VITE_API_ORIGIN: https://hanja.uiseoya.com
+          VITE_API_ORIGIN: ${{ github.ref_type == 'tag' && 'https://hanja.uiseoya.com' || 'https://example.invalid' }}
       - run: >-
           xcodebuild -project ios/App/App.xcodeproj -scheme App
           -sdk iphonesimulator -configuration Debug

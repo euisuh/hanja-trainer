@@ -1,6 +1,6 @@
 import { gradeFromReview, initialState, schedule } from "../../shared/fsrs";
 import type { DueReviewsResponse, SubmitReviewRequest, SubmitReviewResponse } from "../../shared/api";
-import { parseReviewRequest as parseReviewShape } from "../../shared/review";
+import { parseReviewRequest as parseReviewPayload } from "../../shared/review";
 import { TRACKS, type Track } from "../../shared/types";
 import { getState, prepareAppendLog, prepareUpsertState } from "../db/reviews";
 import { isScheduleConflict, SCHEDULE_ATTEMPTS, ScheduleConflict } from "../db/scheduleConflict";
@@ -22,25 +22,28 @@ type DueRow = {
 
 export class ReviewTargetNotFound extends Error {}
 
+// oxlint-disable-next-line anti-slop/no-unknown-parameters -- Public review payload is validated by the shared parser.
 export function parseReviewRequest(value: unknown, now = new Date()): SubmitReviewRequest | null {
-  const body = parseReviewShape(value);
+  const body = parseReviewPayload(value);
   if (!body) return null;
   if (body.answeredAt !== undefined && Date.parse(body.answeredAt) > now.getTime() + MAX_FUTURE_ANSWER_MS) return null;
-  return body as SubmitReviewRequest;
+  return body;
 }
 
 export function parseDueRequest(search: URLSearchParams): { tracks: Track[]; limit: number } | null {
   const tracks = [...new Set((search.get("tracks") ?? "").split(",").filter(Boolean))];
   const rawLimit = search.get("limit");
   const limit = rawLimit === null ? 50 : Number(rawLimit);
-  if (tracks.length === 0 || !tracks.every((track) => TRACKS.includes(track as Track))) return null;
+  const validTracks = tracks.filter((track): track is Track => TRACKS.some((known) => known === track));
+  if (validTracks.length === 0 || validTracks.length !== tracks.length) return null;
   if (!Number.isInteger(limit) || limit < 1 || limit > 100) return null;
-  return { tracks: tracks as Track[], limit };
+  return { tracks: validTracks, limit };
 }
 
 async function existingSubmission(db: D1Database, profileId: number, input: Pick<SubmitReviewRequest, "sessionId" | "cardIndex">): Promise<SubmitReviewResponse | null> {
   const row = await db.prepare("SELECT response_json FROM review_submissions WHERE profile_id = ?1 AND session_id = ?2 AND card_index = ?3")
     .bind(profileId, input.sessionId, input.cardIndex).first<SubmissionRow>();
+  // SAFETY: Only the review writer stores serialized SubmitReviewResponse values here.
   return row ? JSON.parse(row.response_json) as SubmitReviewResponse : null;
 }
 
@@ -150,8 +153,10 @@ export async function getDueReviews(db: D1Database, profileId: number, tracks: T
       LIMIT ?${tracks.length + 3}
     `).bind(profileId, ...tracks, now.getTime(), limit),
   ]);
-  const total = Number((countResult.results[0] as unknown as { total: number } | undefined)?.total ?? 0);
-  const cards = (cardsResult.results as unknown as DueRow[]).map((row) => ({
+  // SAFETY: The first query projects only the total count.
+  const total = Number((countResult.results[0] as Pick<DueRow, "total"> | undefined)?.total ?? 0);
+  // SAFETY: The second query projects DueRow columns.
+  const cards = (cardsResult.results as DueRow[]).map((row) => ({
     characterKey: row.key,
     track: row.track,
     glyph: row.glyph,

@@ -209,8 +209,10 @@ export async function getStatsForCharacter(
       ORDER BY answered_at, id
     `).bind(profileId, characterId),
   ]);
-  const states = (statesResult.results as unknown as StateRow[]).map(hydrate);
-  const logs = logsResult.results as unknown as LogRow[];
+  // SAFETY: SELECT_STATE is the projection used by the state hydration queries.
+  const states = (statesResult.results as StateRow[]).map(hydrate);
+  // SAFETY: The second query selects the track and scheduled days columns of LogRow.
+  const logs = logsResult.results as LogRow[];
   const intervalHistory = new Map<Track, number[]>();
   for (const row of logs) {
     if (row.track) intervalHistory.set(row.track, [...(intervalHistory.get(row.track) ?? []), row.scheduled_days_after]);

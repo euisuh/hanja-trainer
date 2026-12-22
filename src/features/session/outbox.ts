@@ -1,3 +1,4 @@
+/* oxlint-disable anti-slop/no-unknown-parameters, anti-slop/no-runtime-typeof, anti-slop/no-unsafe-dictionary-type, anti-slop/require-safety-comment-for-type-assertion -- This module validates persisted browser data and handles errors thrown by the transport. */
 import { useEffect, useState } from "react";
 import { ApiClientError, PIN_REQUIRED_EVENT, isAuthenticationError, isPermanentApiError, retryDelayMs } from "../../lib/apiClient";
 import { onAppResume } from "../../platform/lifecycle";
@@ -244,7 +245,7 @@ export function createOutbox<Input, Result>(config: OutboxConfig<Input, Result>)
   }
 
   async function flush(profileId = activeProfileId): Promise<void> {
-    if (profileId === null || activeProfileId !== profileId || flushing.has(profileId) || retryTimers.has(profileId) || authPaused.has(profileId) || !online()) return;
+    if (profileId === null || activeProfileId !== profileId || flushing.has(profileId) || retryTimers.has(profileId) || authPaused.has(profileId) || lastErrors.get(profileId) === "demo_quota" || !online()) return;
     let entries = entriesFor(profileId);
     if (entries.length === 0) return;
     flushing.add(profileId);
@@ -295,16 +296,17 @@ export function createOutbox<Input, Result>(config: OutboxConfig<Input, Result>)
 
   function enqueue(profileId: number, input: Input, onSynced?: (result: Result) => void) {
     refreshPending();
-    if (config.maxPending !== undefined && pending.size >= config.maxPending) {
-      const oldest = pending.entries().next();
-      if (!oldest.done) {
-        const [oldestKey, oldestItem] = oldest.value;
+    const key = config.keyOf(profileId, input);
+    if (config.maxPending !== undefined && !pending.has(key)) {
+      const profileEntries = [...pending.entries()].filter(([, item]) => item.profileId === profileId);
+      const oldest = profileEntries[0];
+      if (oldest && profileEntries.length >= config.maxPending) {
+        const [oldestKey, oldestItem] = oldest;
         pending.delete(oldestKey);
-        if (addRejected({ profileId: oldestItem.profileId, raw: { profileId: oldestItem.profileId, input: oldestItem.input }, errorCode: "queue_capacity" }, true)) removeEntry(entryPrefix, encodeURIComponent(oldestKey));
+        if (addRejected({ profileId, raw: { profileId, input: oldestItem.input }, errorCode: "queue_capacity" }, true)) removeEntry(entryPrefix, encodeURIComponent(oldestKey));
         else suppressedPending.add(oldestKey);
       }
     }
-    const key = config.keyOf(profileId, input);
     const item = { profileId, input, onSynced };
     suppressedPending.delete(key);
     pending.set(key, item);
@@ -329,6 +331,11 @@ export function createOutbox<Input, Result>(config: OutboxConfig<Input, Result>)
       pendingFailed,
       errorCode: lastErrors.get(profileId) ?? visible[0]?.errorCode ?? null,
     };
+  }
+
+  function exportPending(profileId: number): string {
+    refreshPending();
+    return JSON.stringify([...pending.values()].flatMap((item) => item.profileId === profileId ? [item.input] : []), null, 2);
   }
 
   function exportRejected(profileId: number): string {
@@ -421,5 +428,5 @@ export function createOutbox<Input, Result>(config: OutboxConfig<Input, Result>)
     return current;
   }
 
-  return { flush, retry, setProfile, enqueue, pendingCount, status, exportRejected, discardRejected, resetForTests, syncStorageEvent, useStatus };
+  return { flush, retry, setProfile, enqueue, pendingCount, status, exportPending, exportRejected, discardRejected, resetForTests, syncStorageEvent, useStatus };
 }

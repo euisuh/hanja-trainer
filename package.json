@@ -25,6 +25,7 @@
     "audio:generate": "tsx scripts/generate-audio.ts --remote data/characters/*.json",
     "audio:generate:conv": "tsx scripts/generate-audio.ts --conversation --remote data/conversation/unit-*.json",
     "deploy": "npm run build && wrangler deploy",
+    "deploy:prod": "npm run build && wrangler deploy --config wrangler.production.jsonc",
     "build:mobile": "vite build --mode mobile && cap sync",
     "android": "npm run build:mobile && cap open android",
     "ios": "npm run build:mobile && cap open ios",

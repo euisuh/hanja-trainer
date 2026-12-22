@@ -4,7 +4,7 @@
 npx wrangler whoami
 npx wrangler d1 migrations apply DB --remote --config wrangler.production.jsonc
 npm run seed:remote -- --config=wrangler.production.jsonc
-npm run deploy -- --config wrangler.production.jsonc
+npm run deploy:prod
 curl -i https://hanja.uiseoya.com/api/health
 curl -i https://hanja.uiseoya.com/detail/%E4%B8%80
 ```
@@ -66,8 +66,12 @@ npx wrangler r2 bucket create hanja-audio
 
 In `wrangler.jsonc`, replace the placeholder D1 ID with the new database ID.
 Match the database and bucket names to the resources you created. Keep the
-binding names `DB` and `AUDIO`. Enable your account's `workers.dev` subdomain
-and deploy with the default config.
+binding names `DB` and `AUDIO`. Before deploying for the first time, require sign-in for **all traffic** using
+[Cloudflare Access for Workers](https://developers.cloudflare.com/workers/configuration/cloudflare-access/).
+Use an allow policy limited to the operator. The default config leaves
+`workers.dev` and preview URLs disabled. After the policy covers the Worker,
+enable `workers_dev` in your self-host config or attach an Access-protected custom
+domain. A fresh database starts with a PIN-less administrator.
 
 ```sh
 npx wrangler d1 migrations apply DB --remote
@@ -75,7 +79,13 @@ npm run seed:remote
 npm run deploy
 ```
 
-Use the deployment URL to verify the SPA and `/api/profiles`. For a native
+Sign in through Access, open Settings, set the administrator PIN, and save
+the recovery code. Check that the PIN unlocks the owner in a fresh session.
+If the site is intended for the public, remove the Access policy only after
+setting the PIN. In a signed-out browser check that the SPA loads and
+`GET /api/profile` returns HTTP 401 without a session.
+
+For a native
 build, set `VITE_API_ORIGIN` to that URL before running `npm run build:mobile`.
 
 For existing local D1 data created before the config split, retain its original
