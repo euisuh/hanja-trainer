@@ -12,9 +12,16 @@ keyboard-first personal trainer with per-device profiles, mobile support, and a
 public read-only dictionary API. Use 1–4 to answer, Enter to advance, and Esc to pause. Example sentences come from real corpora and textbooks; none are
 AI-generated.
 
-Guest practice and public data require a 0.2.0 deployment of the
-[hosted app](https://hanja.uiseoya.com). On a 0.2.0 deploy, choose **Continue as guest** to
-practice without signing up. Guest progress is kept for seven days.
+The [hosted app](https://hanja.uiseoya.com) is on 0.1.0. Guest practice,
+the public API, and the embed ship with 0.2.0. The new landing page has an
+English option and entry pages at `/hanja`, `/kanji`, and `/hanzi`. Practice
+screens use Korean.
+
+## Downloads
+
+The [latest GitHub release](https://github.com/euisuh/hanja-trainer/releases/latest)
+lists its available downloads. Starting with 0.2.0, releases include the Android
+APK, CJK JSON dataset, and Anki and Pleco flashcard decks.
 
 ## How it works
 
@@ -132,15 +139,18 @@ and Wiktionary, and CC BY 2.0 FR or CC0 for Tatoeba sentences. Follow the field
 and row attribution in [data/SOURCES.md](data/SOURCES.md).
 
 ```sh
-curl https://hanja.uiseoya.com/api/v1/characters/%E5%AD%B8
+curl http://localhost:8787/api/v1/characters/%E5%AD%B8
 ```
+
+Use `/api/v1/search?reading=がく` to find canonical keys by reading and
+`/api/v1/characters/學/compounds` to retrieve compounds with their source links.
 
 The [OpenAPI definition](docs/openapi.yaml) is served at `/api/v1/openapi.yaml`.
 On a blog or dictionary page, load the module from a deployment that includes
 this release and pass it a canonical character key.
 
 ```html
-<script type="module" src="https://hanja.uiseoya.com/embed/hanja-card.js"></script>
+<script type="module" src="/embed/hanja-card.js"></script>
 <hanja-card key="學"></hanja-card>
 ```
 
@@ -171,11 +181,12 @@ one origin; verify the Worker with `curl http://localhost:8787/api/health`.
 ### Profile privacy and progress
 
 Profile names are visible to signed-in or trusted devices. Guest profiles expire
-after seven days of inactivity. Export your learning data from Settings before
-the guest profile expires. Once signed in to the destination profile, import
-the JSON in Settings. Backups include character schedules and history, session
+after seven days of inactivity or 30 days from creation. Export your learning
+data from Settings before signing in or before the guest profile expires. On
+Android and iOS, export opens the system share sheet. Once signed in to the
+destination profile, import the JSON in Settings. Backups include character schedules and history, session
 summaries, Talk progress, placement, curriculum completion, and preferences.
-Imports accept both backup versions up to 6 MiB and keep higher-repetition
+Imports accept both backup versions up to 12 MiB and keep higher-repetition
 schedules. Give the destination the same curriculum content before restoring.
 Offline answers pending on the device are available for separate download when a
 guest reaches its write limit. See [operations](docs/operations.md#profile-list-privacy-and-guest-accounts).

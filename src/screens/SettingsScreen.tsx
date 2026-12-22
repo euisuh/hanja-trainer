@@ -10,6 +10,7 @@ import { ProfileSettings } from "../features/settings/ProfileSettings";
 import { useSettings } from "../features/settings/useSettings";
 import { useActiveProfile } from "../features/profile/ProfileContext";
 import { PinSettings } from "../features/pin/PinSettings";
+import { shareBackup } from "../platform/shareBackup";
 import { apiClient } from "../lib/apiClient";
 import { trackThemes } from "../features/tracks/trackTheme";
 import type { Track } from "../../shared/types";
@@ -38,17 +39,7 @@ export function SettingsScreen() {
     setExportError(false);
     try {
       const data = await apiClient.exportLearningData();
-      const file = new File([JSON.stringify(data)], "hanja-progress.json", { type: "application/json" });
-      if (navigator.canShare?.({ files: [file] })) {
-        await navigator.share({ files: [file] });
-      } else {
-        const url = URL.createObjectURL(file);
-        const link = document.createElement("a");
-        link.href = url;
-        link.download = file.name;
-        link.click();
-        setTimeout(() => URL.revokeObjectURL(url), 1000);
-      }
+      await shareBackup(JSON.stringify(data));
     } catch (error) {
       if (!(error instanceof DOMException && error.name === "AbortError")) setExportError(true);
     } finally {

@@ -54,39 +54,25 @@ function exportColumns(section: Section): string[] {
   });
 }
 
-async function* exportChunks(db: D1Database, profileId: number) {
-  const profile = await db.prepare(`SELECT ${profileFields} FROM profile WHERE id = ?1`).bind(profileId).first();
-  yield `{"schemaVersion":2,"profile":${JSON.stringify(profile)}`;
-  for (const section of sections) {
-    yield `,"${section.name}":[`;
-    let cursor = 0;
-    const columns = [...section.fields.split(" "), ...exportColumns(section)];
-    const query = db.prepare(`SELECT rowid AS cursor, ${columns.join(", ")} FROM ${section.table} src
-      WHERE profile_id = ?1 AND rowid > ?2 ORDER BY rowid LIMIT 250`);
-    for (;;) {
-      const { results } = await query.bind(profileId, cursor).all<{ cursor: number }>();
-      for (const { cursor: next, ...row } of results) {
-        yield (cursor === 0 ? "" : ",") + JSON.stringify(row);
-        cursor = next;
-      }
-      if (results.length < 250) break;
-    }
-    yield "]";
-  }
-  yield "}";
-}
-
-export function exportLearningData(db: D1Database, profileId: number): Response {
-  const chunks = exportChunks(db, profileId);
-  const encoder = new TextEncoder();
-  return new Response(new ReadableStream({
-    async pull(controller) {
-      const next = await chunks.next();
-      if (next.done) controller.close();
-      else controller.enqueue(encoder.encode(next.value));
-    },
-    async cancel() { await chunks.return(undefined); },
-  }), { headers: { "content-type": "application/json", "cache-control": "private, no-store", "content-disposition": 'attachment; filename="hanja-progress.json"' } });
+export async function exportLearningData(db: D1Database, profileId: number): Promise<Response> {
+  // D1 runs the batch in one transaction, so concurrent sync cannot split the snapshot.
+  const [profile, ...snapshot] = await db.batch([
+    db.prepare(`SELECT ${profileFields} FROM profile WHERE id = ?1`).bind(profileId),
+    ...sections.map((section) => {
+      const columns = [...section.fields.split(" "), ...exportColumns(section)];
+      return db.prepare(`SELECT ${columns.join(", ")} FROM ${section.table} src
+        WHERE profile_id = ?1 ORDER BY rowid`).bind(profileId);
+    }),
+  ]);
+  const backup = {
+    schemaVersion: 2,
+    profile: profile.results[0] ?? null,
+    ...Object.fromEntries(sections.map((section, index) => [section.name, snapshot[index].results])),
+  };
+  return Response.json(backup, { headers: {
+    "cache-control": "private, no-store",
+    "content-disposition": 'attachment; filename="hanja-progress.json"',
+  } });
 }
 
 const textFields = new Set("track role mode session_id client_session_id client_attempt_id loop input note detail level level_badge character_key chunk_key template_key".split(" "));
@@ -176,7 +162,7 @@ function importRows(db: D1Database, profileId: number, section: Section, rows: B
           'dueLabel', CASE WHEN log.scheduled_days_after = 0 THEN '곧' ELSE log.scheduled_days_after || '일 후' END
         )
         FROM json_each(?2) incoming
-        JOIN review_log log ON log.profile_id = ?1
+        CROSS JOIN review_log log ON log.profile_id = ?1
           AND log.session_id = json_extract(incoming.value, '$.session_id')
           AND log.card_index = json_extract(incoming.value, '$.card_index')
           AND log.character_id = (SELECT id FROM characters WHERE key = json_extract(incoming.value, '$.character_key'))

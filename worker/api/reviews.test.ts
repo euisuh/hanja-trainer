@@ -7,6 +7,7 @@ import { emitSeedSql, parseSeed } from "../../scripts/seed";
 import { createSessionToken, randomSecret } from "../auth/pin";
 import { ScheduleConflict } from "../db/scheduleConflict";
 import { applyMigrations } from "../test/schema";
+import { exportLearningData } from "./export";
 import { getStats } from "./stats";
 import { createSession } from "./sessions";
 import { parseReviewRequest, submitReview, submitReviewBatch } from "./reviews";
@@ -151,6 +152,43 @@ describe("review and session API", () => {
     expect((await routeApiRequest(new Request("https://test/api/characters/%E4%B8%80"), fixture.env)).status).toBe(401);
   });
 
+  it("searches kana readings and lists attributed compounds without a profile", async () => {
+    const { sqlite, env } = setup(); databases.push(sqlite);
+    sqlite.exec(`
+      UPDATE profile SET pin_hash = 'locked' WHERE id = 1;
+      UPDATE character_tracks SET jp_on = 'べつ・ガク' WHERE track = 'jp'
+        AND character_id = (SELECT id FROM characters WHERE key = '一');
+      INSERT INTO words (track, glyph, reading, level, level_ord, source_url)
+        VALUES ('jp', '一一', 'いちいち', 'N5', 1, 'https://example.test/source');
+      INSERT INTO word_members (word_id, character_id, position)
+        SELECT last_insert_rowid(), id, 0 FROM characters WHERE key = '一';
+    `);
+    const get = (path: string) => routeApiRequest(new Request(`https://test/api/v1/${path}`), env);
+    const matches = await get("search?reading=がく");
+    expect(matches.headers.get("access-control-allow-origin")).toBe("*");
+    expect(await matches.json()).toMatchObject({ characters: [{ key: "一", meaningEn: "one" }, { key: "學", meaningEn: "learning, knowledge" }] });
+    expect(await (await get("search?reading=が")).json()).toEqual({ characters: [] });
+    expect((await get("search")).status).toBe(400);
+    expect(await (await get("characters/一/compounds")).json()).toMatchObject({
+      compounds: [{ track: "jp", glyph: "一一", sourceUrl: "https://example.test/source" }],
+    });
+  });
+
+  it("reads all backup sections within one database batch", async () => {
+    const { sqlite, budget, env } = setup(); databases.push(sqlite);
+    await submitReview(env.DB, 1, {
+      sessionId: "snapshot", cardIndex: 0, characterKey: "金", track: "kr",
+      correct: true, skipped: false, elapsedMs: 1000, mode: "review",
+    }, new Date());
+    const calls = budget.bindingCalls;
+    const backup = await exportLearningData(env.DB, 1);
+    expect(await backup.json()).toMatchObject({
+      cards: [{ character_key: "金", reps: 1 }],
+      reviews: [{ session_id: "snapshot" }],
+    });
+    expect(budget.bindingCalls - calls).toBe(1);
+  });
+
   it("exports only the selected profile's learning data and excludes credentials", async () => {
     const fixture = setup(); databases.push(fixture.sqlite);
     const now = new Date("2026-09-08T00:00:00Z");
@@ -242,16 +280,16 @@ describe("review and session API", () => {
     sqlite.prepare("UPDATE review_states SET reps = 9 WHERE profile_id = ?").run(target);
     expect((await restore(backup)).status).toBe(200);
     expect((await exportProfile(targetHeaders)).cards).toMatchObject([{ reps: 9 }]);
-    const manyReviews = Array.from({ length: 600 }, (_, index) => ({
+    const manyReviews = Array.from({ length: 1200 }, (_, index) => ({
       ...backup.reviews[0], card_index: index,
     }));
     const largeBackup = { ...backup, reviews: manyReviews };
     expect((await restore(largeBackup)).status).toBe(200);
     expect((await restore(largeBackup)).status).toBe(200);
     expect(sqlite.prepare("SELECT COUNT(*) AS count FROM review_log WHERE profile_id = ?").get(target))
-      .toEqual({ count: 600 });
+      .toEqual({ count: 1200 });
     expect(sqlite.prepare("SELECT COUNT(*) AS count FROM review_submissions WHERE profile_id = ?").get(target))
-      .toEqual({ count: 600 });
+      .toEqual({ count: 1200 });
   });
 
   it("uses one public character cache key across query strings", async () => {
@@ -259,13 +297,16 @@ describe("review and session API", () => {
     const saved = new Map<string, Response>();
     const edge = {
       match: (request: Request) => Promise.resolve(saved.get(request.url)?.clone()),
-      put: (request: Request, response: Response) => { saved.set(request.url, response); },
+      put: (request: Request, response: Response) => Promise.resolve().then(() => { saved.set(request.url, response); }),
     };
     vi.stubGlobal("caches", { default: edge });
     try {
       const path = "https://test/api/v1/characters/%E9%87%91";
-      const first = await routeApiRequest(new Request(path + "?one"), env);
+      const ctx = { waitUntil: vi.fn() };
+      const first = await routeApiRequest(new Request(path + "?one"), env, Date.now(), ctx);
       expect(first.status).toBe(200);
+      expect(ctx.waitUntil).toHaveBeenCalledWith(expect.any(Promise));
+      await ctx.waitUntil.mock.calls[0][0];
       expect([...saved.keys()]).toEqual([path]);
       const second = await routeApiRequest(new Request(path + "?two"), env);
       expect([...saved.keys()]).toEqual([path]);

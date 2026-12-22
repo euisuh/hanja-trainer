@@ -4,15 +4,6 @@ name: Mobile builds
 # Tagged Android builds require release signing.
 on:
   workflow_call:
-    secrets:
-      ANDROID_RELEASE_KEYSTORE_BASE64:
-        required: true
-      ANDROID_RELEASE_STORE_PASSWORD:
-        required: true
-      ANDROID_RELEASE_KEY_ALIAS:
-        required: true
-      ANDROID_RELEASE_KEY_PASSWORD:
-        required: true
   push:
     branches: [main]
     paths: &mobile-paths
@@ -74,29 +65,12 @@ jobs:
         run: ./gradlew assembleDebug --no-daemon
         working-directory: android
       - if: github.ref_type == 'tag'
-        name: Build signed Android release
+        run: ./gradlew assembleRelease --no-daemon
         working-directory: android
-        env:
-          KEYSTORE_BASE64: ${{ secrets.ANDROID_RELEASE_KEYSTORE_BASE64 }}
-          HANJA_ANDROID_STORE_PASSWORD: ${{ secrets.ANDROID_RELEASE_STORE_PASSWORD }}
-          HANJA_ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_RELEASE_KEY_ALIAS }}
-          HANJA_ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_RELEASE_KEY_PASSWORD }}
-        run: |
-          : "${KEYSTORE_BASE64:?Missing release keystore}"
-          : "${HANJA_ANDROID_STORE_PASSWORD:?Missing release store password}"
-          : "${HANJA_ANDROID_KEY_ALIAS:?Missing release key alias}"
-          : "${HANJA_ANDROID_KEY_PASSWORD:?Missing release key password}"
-          HANJA_ANDROID_KEYSTORE="$(mktemp)"
-          export HANJA_ANDROID_KEYSTORE
-          trap 'rm -f "$HANJA_ANDROID_KEYSTORE"' EXIT
-          printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$HANJA_ANDROID_KEYSTORE"
-          unset KEYSTORE_BASE64
-          ./gradlew assembleRelease --no-daemon
-          test -s app/build/outputs/apk/release/app-release.apk
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
-          name: ${{ github.ref_type == 'tag' && 'android-release-apk' || 'android-debug-apk' }}
-          path: android/app/build/outputs/apk/${{ github.ref_type == 'tag' && 'release/app-release.apk' || 'debug/*.apk' }}
+          name: ${{ github.ref_type == 'tag' && 'android-unsigned-apk' || 'android-debug-apk' }}
+          path: android/app/build/outputs/apk/${{ github.ref_type == 'tag' && 'release/app-release-unsigned.apk' || 'debug/*.apk' }}
           if-no-files-found: error
           retention-days: 7
 

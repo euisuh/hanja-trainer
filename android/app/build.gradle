@@ -16,21 +16,8 @@ android {
             ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
     }
-    signingConfigs {
-        release {
-            def keystore = System.getenv("HANJA_ANDROID_KEYSTORE")
-            if (keystore) {
-                storeFile file(keystore)
-                storePassword System.getenv("HANJA_ANDROID_STORE_PASSWORD")
-                keyAlias System.getenv("HANJA_ANDROID_KEY_ALIAS")
-                keyPassword System.getenv("HANJA_ANDROID_KEY_PASSWORD")
-            }
-        }
-    }
-
     buildTypes {
         release {
-            signingConfig signingConfigs.release
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
         }

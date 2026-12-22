@@ -99,11 +99,17 @@ tag that commit with the version in `package.json` and `package-lock.json`.
 The release workflow packages the signed Android APK, CJK JSON dataset, Anki
 and Pleco text files, and source attribution.
 
-Configure the existing Android release keystore in GitHub Actions using the
+Store the existing Android signing configuration in the `android-release`
+GitHub environment using the
 `ANDROID_RELEASE_KEYSTORE_BASE64`, `ANDROID_RELEASE_STORE_PASSWORD`,
 `ANDROID_RELEASE_KEY_ALIAS`, and `ANDROID_RELEASE_KEY_PASSWORD` secrets.
-Keep the release signing key for future updates. Tagged builds require the
-release signing credentials. The debug APK from v0.1.0 must be uninstalled
+Restrict that environment to release tags and require a reviewer. CI builds
+the unsigned APK, then the signing job runs after checks pass and uses Android
+SDK tools directly. Keep the release signing key for future updates.
+[GitHub environment protections](https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments) ·
+[Android APK signing tool](https://developer.android.com/tools/apksigner)
+
+The debug APK from v0.1.0 must be uninstalled
 before installing an APK signed with the release key. Export progress before
 uninstalling if you need a backup.
 [Android app signing](https://developer.android.com/studio/publish/app-signing)

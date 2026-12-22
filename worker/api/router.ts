@@ -16,6 +16,7 @@ import { createProfile, deleteProfile, ProfileError, renameProfile } from "./pro
 import { getConversationProgress, getConversationSession, getConversationUnit, getConversationUnits, getDueConversationChunks, parseConversationCheckin, saveConversationCheckin } from "./conversation";
 import { getConversationStats } from "./conversationStats";
 import { consumeDemoWrite, createDemoSession, touchGuest } from "./demo";
+import { characterCompounds, searchReadings } from "./dictionary";
 import { getCharacter } from "../db/characters";
 import { ScheduleConflict } from "../db/scheduleConflict";
 import type { PublicProfile } from "../../shared/api";
@@ -337,9 +338,9 @@ function profileId(value: unknown): number {
   return value as number;
 }
 
-export async function routeApiRequest(request: Request, env: Env, now = Date.now()): Promise<Response> {
+export async function routeApiRequest(request: Request, env: Env, now = Date.now(), ctx?: Pick<ExecutionContext, "waitUntil">): Promise<Response> {
   const origin = nativeOrigin(request);
-  if (!origin) return handleApiRequest(request, env, now, false);
+  if (!origin) return handleApiRequest(request, env, now, false, ctx);
   if (request.method === "OPTIONS") {
     return new Response(null, {
       status: 204,
@@ -352,25 +353,35 @@ export async function routeApiRequest(request: Request, env: Env, now = Date.now
       },
     });
   }
-  return withCors(await handleApiRequest(request, env, now, true), origin);
+  return withCors(await handleApiRequest(request, env, now, true, ctx), origin);
 }
 
-async function handleApiRequest(request: Request, env: ApiEnv, now: number, native: boolean): Promise<Response> {
+async function handleApiRequest(request: Request, env: ApiEnv, now: number, native: boolean, ctx?: Pick<ExecutionContext, "waitUntil">): Promise<Response> {
   try {
     const url = new URL(request.url);
     if (!native && request.method !== "GET" && request.method !== "HEAD" && crossSite(request, url)) {
       return error(403, "cross_site_request", "cross-site requests are not allowed");
     }
     const { pathname } = url;
+    const headers = { "access-control-allow-origin": "*", "cache-control": "public, max-age=300" };
+    if (request.method === "GET" && pathname === "/api/v1/search") {
+      const reading = url.searchParams.get("reading")?.trim().normalize("NFC");
+      if (!reading || reading.length > 80 || reading.includes("・")) {
+        return Response.json({ error: "invalid_reading" }, { status: 400, headers: { "access-control-allow-origin": "*" } });
+      }
+      return Response.json({ characters: await searchReadings(env.DB, reading) }, { headers });
+    }
     if (request.method === "GET" && pathname.startsWith("/api/v1/characters/")) {
-      const headers = { "access-control-allow-origin": "*", "cache-control": "public, max-age=300" };
+      const compounds = pathname.endsWith("/compounds");
+      const suffix = compounds ? "/compounds".length : 0;
       let key: string;
       try {
-        key = decodeURIComponent(pathname.slice("/api/v1/characters/".length));
+        key = decodeURIComponent(pathname.slice("/api/v1/characters/".length, pathname.length - suffix));
       } catch {
         return Response.json({ error: "invalid_character_key" }, { status: 400, headers });
       }
       if (!key || key.includes("/")) return Response.json({ error: "invalid_character_key" }, { status: 400, headers });
+      if (compounds) return Response.json({ compounds: await characterCompounds(env.DB, key) }, { headers });
       // Worker responses are not edge-cached by cache-control alone; look up explicitly.
       // SAFETY: `default` exists on the Workers CacheStorage but not in lib.dom; absent under Node tests.
       const edge = (globalThis.caches as (CacheStorage & { default?: Cache }) | undefined)?.default;
@@ -388,7 +399,11 @@ async function handleApiRequest(request: Request, env: ApiEnv, now: number, nati
         tracks: character.tracks,
         sentences: character.sentences,
       }, { headers });
-      await edge?.put(cacheKey, response.clone());
+      if (edge) {
+        const write = edge.put(cacheKey, response.clone());
+        if (ctx) ctx.waitUntil(write);
+        else await write;
+      }
       return response;
     }
     const credentials: SessionCredentials = native

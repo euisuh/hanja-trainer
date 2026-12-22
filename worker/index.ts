@@ -2,7 +2,7 @@ import { routeApiRequest } from "./api/router";
 import { serveAudio } from "./audio";
 
 export default {
-  async fetch(request, env): Promise<Response> {
+  async fetch(request, env, ctx?: ExecutionContext): Promise<Response> {
     const pathname = new URL(request.url).pathname;
     if (pathname.startsWith("/api/audio/")) return serveAudio(request, env.AUDIO);
     if (pathname === "/api/v1/openapi.yaml" || pathname === "/embed/hanja-card.js") {
@@ -15,7 +15,7 @@ export default {
       return new Response(asset.body, { status: asset.status, headers });
     }
     if (pathname.startsWith("/api/")) {
-      return routeApiRequest(request, env);
+      return routeApiRequest(request, env, Date.now(), ctx);
     }
 
     return env.ASSETS.fetch(request);

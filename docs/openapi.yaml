@@ -80,3 +80,67 @@ paths:
           description: Invalid character key
         '404':
           description: Character not in the curriculum
+  /api/v1/search:
+    get:
+      summary: Find character keys by reading
+      operationId: searchReadings
+      parameters:
+        - name: reading
+          in: query
+          required: true
+          description: Exact stored Korean or Mandarin reading, or one Japanese reading in kana.
+          schema:
+            type: string
+            minLength: 1
+            maxLength: 80
+          example: がく
+      responses:
+        '200':
+          description: Up to 50 matches ordered by canonical key
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [characters]
+                properties:
+                  characters:
+                    type: array
+                    items:
+                      type: object
+                      required: [key, meaningEn]
+                      properties:
+                        key: { type: string }
+                        meaningEn: { type: string }
+        '400':
+          description: Invalid or missing reading
+  /api/v1/characters/{key}/compounds:
+    get:
+      summary: Find compounds containing the canonical character
+      operationId: getCharacterCompounds
+      parameters:
+        - name: key
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        '200':
+          description: Up to 100 compounds with source links, or an empty list
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [compounds]
+                properties:
+                  compounds:
+                    type: array
+                    items:
+                      type: object
+                      required: [track, glyph, reading, level, sourceUrl]
+                      properties:
+                        track: { enum: [kr, jp, cn] }
+                        glyph: { type: string }
+                        reading: { type: string }
+                        level: { type: string }
+                        sourceUrl: { type: string, format: uri }
+        '400':
+          description: Invalid character key
