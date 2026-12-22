@@ -252,12 +252,13 @@ describe("demo sandbox", () => {
     expect(() => sqlite.prepare("INSERT INTO profile (name) VALUES ('둘')").run()).not.toThrow();
   });
 
-  it("cannot change a PIN, manage profiles, or be selected by id", async () => {
+  it("cannot import backups, change a PIN, manage profiles, or be selected by id", async () => {
     const { env } = setup();
     const demo = await startDemo(env);
     const other = await startDemo(env);
     const as = (path: string, method: string, body?: unknown) => routeApiRequest(request(path, { method, body, cookie: demo.cookie, profileId: demo.id }), env, NOW);
     for (const response of [
+      await as("/api/import", "POST", {}),
       await as("/api/pin", "POST", { pin: "1234" }),
       await as("/api/pin", "DELETE", { currentPin: "1234" }),
       await as("/api/profiles", "POST", { name: "셋" }),

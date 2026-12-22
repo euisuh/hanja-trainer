@@ -9,6 +9,9 @@ export default {
       const asset = await env.ASSETS.fetch(request);
       const headers = new Headers(asset.headers);
       headers.set("access-control-allow-origin", "*");
+      if (asset.ok && headers.get("content-type")?.split(";")[0].trim().toLowerCase() === "text/html") {
+        return new Response(null, { status: 404, headers: { "access-control-allow-origin": "*" } });
+      }
       return new Response(asset.body, { status: asset.status, headers });
     }
     if (pathname.startsWith("/api/")) {

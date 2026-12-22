@@ -1,7 +1,7 @@
 /* oxlint-disable anti-slop/no-unknown-parameters, anti-slop/no-runtime-typeof, anti-slop/require-safety-comment-for-type-assertion -- Existing SQLite D1 test adapter predates changed-file lint; conversation assertions use same adapter. */
 import { readFileSync } from "node:fs";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { CharacterDetailResponse, CreateSessionRequest, DueReviewsResponse, ProfileResponse, StartSessionResponse, SubmitConversationAttemptRequest, SubmitReviewRequest, SubmitReviewResponse } from "../../shared/api";
 import { emitSeedSql, parseSeed } from "../../scripts/seed";
 import { createSessionToken, randomSecret } from "../auth/pin";
@@ -209,7 +209,7 @@ describe("review and session API", () => {
     const exportProfile = async (headers: HeadersInit) => {
       const response = await routeApiRequest(new Request("https://test/api/export", { headers }), env, now.getTime());
       expect(response.status).toBe(200);
-      return response.json<{ placements: unknown[]; cards: unknown[]; talkAttempts: unknown[] }>();
+      return response.json<{ placements: unknown[]; cards: Array<{ due: number; stability: number; difficulty: number }>; reviews: Array<{ card_index: number }>; talkAttempts: unknown[] }>();
     };
     sqlite.prepare("UPDATE profile SET pin_secret = ?, pin_hash = 'test' WHERE id = 1").run(secret);
     const backup = await exportProfile(await auth(1));
@@ -225,14 +225,68 @@ describe("review and session API", () => {
     const restore = (body: unknown) => routeApiRequest(new Request("https://test/api/import", {
       method: "POST", headers: targetHeaders, body: JSON.stringify(body),
     }), env, now.getTime());
+    expect((await restore({ ...backup, cards: [{ ...backup.cards[0], stability: 0, difficulty: 5 }] })).status).toBe(400);
+    expect((await restore({ ...backup, cards: [{ ...backup.cards[0], due: Number.MAX_SAFE_INTEGER }] })).status).toBe(400);
+    expect((await exportProfile(targetHeaders)).cards).toEqual([]);
     expect((await restore({ ...backup, schemaVersion: 1 })).status).toBe(200);
     expect((await exportProfile(targetHeaders)).talkAttempts).toEqual([]);
     expect((await restore(backup)).status).toBe(200);
     expect((await restore(backup)).status).toBe(200);
     expect(await exportProfile(targetHeaders)).toEqual(backup);
+    const replay = await submitReview(env.DB, target, {
+      sessionId: "portable", cardIndex: 0, characterKey: "金", track: "kr",
+      correct: true, skipped: false, elapsedMs: 1000, mode: "review",
+    }, now);
+    expect(Number.isFinite(Date.parse(replay.due))).toBe(true);
+    expect(await exportProfile(targetHeaders)).toEqual(backup);
     sqlite.prepare("UPDATE review_states SET reps = 9 WHERE profile_id = ?").run(target);
     expect((await restore(backup)).status).toBe(200);
     expect((await exportProfile(targetHeaders)).cards).toMatchObject([{ reps: 9 }]);
+    const manyReviews = Array.from({ length: 600 }, (_, index) => ({
+      ...backup.reviews[0], card_index: index,
+    }));
+    const largeBackup = { ...backup, reviews: manyReviews };
+    expect((await restore(largeBackup)).status).toBe(200);
+    expect((await restore(largeBackup)).status).toBe(200);
+    expect(sqlite.prepare("SELECT COUNT(*) AS count FROM review_log WHERE profile_id = ?").get(target))
+      .toEqual({ count: 600 });
+    expect(sqlite.prepare("SELECT COUNT(*) AS count FROM review_submissions WHERE profile_id = ?").get(target))
+      .toEqual({ count: 600 });
+  });
+
+  it("uses one public character cache key across query strings", async () => {
+    const { sqlite, env } = setup(); databases.push(sqlite);
+    const saved = new Map<string, Response>();
+    const edge = {
+      match: (request: Request) => Promise.resolve(saved.get(request.url)?.clone()),
+      put: (request: Request, response: Response) => { saved.set(request.url, response); },
+    };
+    vi.stubGlobal("caches", { default: edge });
+    try {
+      const path = "https://test/api/v1/characters/%E9%87%91";
+      const first = await routeApiRequest(new Request(path + "?one"), env);
+      expect(first.status).toBe(200);
+      expect([...saved.keys()]).toEqual([path]);
+      const second = await routeApiRequest(new Request(path + "?two"), env);
+      expect([...saved.keys()]).toEqual([path]);
+      expect(await second.text()).toBe(await first.text());
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("recovers when a previously stored FSRS memory state is invalid", async () => {
+    const { sqlite, env } = setup(); databases.push(sqlite);
+    const now = new Date();
+    const review: SubmitReviewRequest = {
+      sessionId: "recover", cardIndex: 0, characterKey: "金", track: "kr",
+      correct: true, skipped: false, elapsedMs: 1000, mode: "review",
+    };
+    await submitReview(env.DB, 1, review, now);
+    sqlite.exec("UPDATE review_states SET state = 2, stability = 5, difficulty = 0");
+    const recovered = await submitReview(env.DB, 1, { ...review, cardIndex: 1 }, now);
+    expect(recovered.difficulty).toBeGreaterThanOrEqual(1);
+    expect(recovered.stability).toBeGreaterThan(0);
   });
 
   it("persists identical Good schedules regardless of answer speed across batch replay", async () => {

@@ -1,3 +1,4 @@
+import { S_MAX, S_MIN } from "ts-fsrs";
 import { TRACKS } from "../../shared/types";
 import { PinError } from "../auth/pin";
 
@@ -29,7 +30,7 @@ const sections: Section[] = [
 ];
 
 const profileFields = "xp, enabled_tracks, daily_goal, onyomi_script, theme, sound_mode, appearance, onboarded_at, timezone";
-export const MAX_IMPORT_BYTES = 6 * 1024 * 1024;
+export const MAX_IMPORT_BYTES = 12 * 1024 * 1024;
 
 function portableKeys(section: Section): string[] {
   const keys = Object.values(section.keys ?? {});
@@ -90,6 +91,10 @@ export function exportLearningData(db: D1Database, profileId: number): Response 
 
 const textFields = new Set("track role mode session_id client_session_id client_attempt_id loop input note detail level level_badge character_key chunk_key template_key".split(" "));
 const optionalFields = new Set("session_id client_session_id card_index last_review latency_ms scene_ord".split(" "));
+const timestampFields = new Set("due last_review answered_at started_at ended_at at taken_at completed_at".split(" "));
+const MAX_TIMESTAMP = 253_402_300_799_999;
+const MAX_INTERVAL = 36_500;
+const intervalFields = new Set("elapsed_days scheduled_days scheduled_days_before scheduled_days_after".split(" "));
 const realFields = new Set(["stability", "difficulty", "accuracy"]);
 
 function invalidImport(): never {
@@ -113,6 +118,8 @@ function readField(field: string, row: BackupObject, section: Section) {
   // oxlint-disable-next-line anti-slop/no-runtime-typeof -- Validate numeric JSON values before binding them.
   if (!textFields.has(field) && typeof value === "number" && value >= 0
     && (Number.isSafeInteger(value) || realFields.has(field) && Number.isFinite(value))
+    && (!timestampFields.has(field) || value <= MAX_TIMESTAMP)
+    && (!intervalFields.has(field) || value <= MAX_INTERVAL)
     && (field !== "xp" || value <= 1_000_000) && (field !== "state" || value <= 3)) return value;
   return invalidImport();
 }
@@ -137,9 +144,10 @@ function importRows(db: D1Database, profileId: number, section: Section, rows: B
     ...fields.map((field) => `json_extract(value, '$.${field}')`),
     ...keys.map(([column, field]) => importKey(column, field, section)),
   ];
+  const keyedReview = section.name === "reviews" ? "incoming.session_id IS NOT NULL AND incoming.card_index IS NOT NULL OR " : "";
   const deduplicate = section.append
-    ? `AND (SELECT COUNT(*) FROM ${section.table} existing WHERE existing.profile_id = ?1 AND
-       ${columns.map((column) => `existing.${column} IS incoming.${column}`).join(" AND ")}) < occurrence`
+    ? `AND (${keyedReview}(SELECT COUNT(*) FROM ${section.table} existing WHERE existing.profile_id = ?1 AND
+       ${columns.map((column) => `existing.${column} IS incoming.${column}`).join(" AND ")}) < occurrence)`
     : "";
   const merge = section.merge
     ? `ON CONFLICT(profile_id, ${section.merge[0]}) DO UPDATE SET
@@ -156,9 +164,37 @@ function importRows(db: D1Database, profileId: number, section: Section, rows: B
   let batch: string[] = [];
   let bytes = 2;
   const occurrences = new Map<string, number>();
+  const flush = () => {
+    const json = `[${batch.join(",")}]`;
+    statements.push(db.prepare(sql).bind(profileId, json));
+    if (section.name === "reviews") {
+      // Older backups carry the event and interval, but lack the original response.
+      statements.push(db.prepare(`INSERT INTO review_submissions (profile_id, session_id, card_index, response_json)
+        SELECT ?1, log.session_id, log.card_index, json_object(
+          'due', strftime('%Y-%m-%dT%H:%M:%fZ', MIN(?3, log.answered_at + log.scheduled_days_after * 86400000) / 1000.0, 'unixepoch'),
+          'scheduledDays', log.scheduled_days_after, 'stability', 0, 'difficulty', 0,
+          'dueLabel', CASE WHEN log.scheduled_days_after = 0 THEN '곧' ELSE log.scheduled_days_after || '일 후' END
+        )
+        FROM json_each(?2) incoming
+        JOIN review_log log ON log.profile_id = ?1
+          AND log.session_id = json_extract(incoming.value, '$.session_id')
+          AND log.card_index = json_extract(incoming.value, '$.card_index')
+          AND log.character_id = (SELECT id FROM characters WHERE key = json_extract(incoming.value, '$.character_key'))
+        WHERE log.session_id IS NOT NULL AND log.card_index IS NOT NULL
+        ORDER BY log.id
+        ON CONFLICT(profile_id, session_id, card_index) DO NOTHING`).bind(profileId, json, MAX_TIMESTAMP - 999));
+    }
+    batch = [];
+    bytes = 2;
+  };
   for (const raw of rows) {
     const row = record(raw);
     const validated = Object.fromEntries(portable.map((field) => [field, readField(field, row, section)]));
+    if (section.merge?.[1] === "reps") {
+      const { state, stability, difficulty } = validated;
+      if (!(state === 0 && stability === 0 && difficulty === 0)
+        && !(Number(stability) >= S_MIN && Number(stability) <= S_MAX && Number(difficulty) >= 1 && Number(difficulty) <= 10)) invalidImport();
+    }
     const identity = JSON.stringify(validated);
     if (section.append) {
       // Legacy rows have no client ID. Preserve repeated identical events on restore.
@@ -168,15 +204,11 @@ function importRows(db: D1Database, profileId: number, section: Section, rows: B
     }
     const json = section.append ? JSON.stringify(validated) : identity;
     const size = encoder.encode(json).byteLength + 1;
-    if (bytes + size > 90_000) {
-      statements.push(db.prepare(sql).bind(profileId, `[${batch.join(",")}]`));
-      batch = [];
-      bytes = 2;
-    }
+    if (bytes + size > 90_000) flush();
     batch.push(json);
     bytes += size;
   }
-  if (batch.length > 0) statements.push(db.prepare(sql).bind(profileId, `[${batch.join(",")}]`));
+  if (batch.length > 0) flush();
   return statements;
 }
 
@@ -210,7 +242,7 @@ export async function importLearningData(db: D1Database, profileId: number, valu
     const { onyomi_script, theme, sound_mode, appearance, onboarded_at } = profile;
     if ((onyomi_script !== "hiragana" && onyomi_script !== "katakana") || (theme !== "default" && theme !== "quiet-technical")
       || (sound_mode !== "on" && sound_mode !== "off") || (appearance !== "classic" && appearance !== "notebook")
-      || (onboarded_at !== null && !Number.isSafeInteger(onboarded_at))) invalidImport();
+      || (onboarded_at !== null && (!Number.isSafeInteger(onboarded_at) || Number(onboarded_at) < 0 || Number(onboarded_at) > MAX_TIMESTAMP))) invalidImport();
     statements.push(db.prepare(`UPDATE profile SET onyomi_script = ?2, theme = ?3, sound_mode = ?4, appearance = ?5,
       onboarded_at = COALESCE(MAX(onboarded_at, ?6), onboarded_at, ?6) WHERE id = ?1`)
       .bind(profileId, onyomi_script, theme, sound_mode, appearance, onboarded_at));

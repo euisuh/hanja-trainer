@@ -24,3 +24,18 @@ test("exports a multilingual dataset with resolvable references and source attri
     assert.ok(characters.get(sentence.characterKey)?.tracks.some(({ track }) => track === sentence.track));
   }
 });
+
+test("generates separate Anki decks and Pleco flashcards with source licenses", async () => {
+  const { flashcardFiles } = await import("./export-flashcards.ts");
+  const files = flashcardFiles(exportCjk());
+  for (const track of ["kr", "jp", "cn"]) {
+    const rows = files.get(`cjk-v1-anki-${track}.txt`)?.trimEnd().split("\n") ?? [];
+    assert.ok(rows.length > 100);
+    assert.ok(rows.some((row) => row.startsWith("一\t")));
+    assert.ok(rows.slice(5).every((row) => row.split("\t").length === 2));
+  }
+  const pleco = files.get("cjk-v1-pleco.tsv")?.trimEnd().split("\n") ?? [];
+  assert.ok(pleco.some((row) => row.startsWith("一\t")));
+  assert.ok(pleco.every((row) => row.split("\t").length === 3));
+  assert.match(files.get("CJK-SOURCES.md") ?? "", /KANJIDIC2 \(CC-BY-SA-4.0\)/u);
+});

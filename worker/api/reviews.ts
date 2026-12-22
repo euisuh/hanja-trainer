@@ -91,7 +91,13 @@ export async function submitReview(db: D1Database, profileId: number, input: Sub
       const current = input.mode === "placement" ? null : await getState(db, profileId, character.id, input.track);
       const state = current ?? initialState(eventTime);
       const scheduleTime = new Date(Math.max(eventTime.getTime(), state.lastReview?.getTime() ?? eventTime.getTime()));
-      return { ...schedule(state, grade, scheduleTime), expectedReps: current?.reps ?? -1 };
+      const expectedReps = current?.reps ?? -1;
+      try {
+        return { ...schedule(state, grade, scheduleTime), expectedReps };
+      } catch (error) {
+        if (!(error instanceof Error) || !error.message.startsWith("Invalid memory state")) throw error;
+        return { ...schedule(initialState(eventTime), grade, eventTime), expectedReps };
+      }
     }));
     const primary = scheduled[0];
     const response = input.mode === "placement"

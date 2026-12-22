@@ -13,6 +13,11 @@ jobs:
 
   mobile:
     uses: ./.github/workflows/mobile.yml
+    secrets:
+      ANDROID_RELEASE_KEYSTORE_BASE64: ${{ secrets.ANDROID_RELEASE_KEYSTORE_BASE64 }}
+      ANDROID_RELEASE_STORE_PASSWORD: ${{ secrets.ANDROID_RELEASE_STORE_PASSWORD }}
+      ANDROID_RELEASE_KEY_ALIAS: ${{ secrets.ANDROID_RELEASE_KEY_ALIAS }}
+      ANDROID_RELEASE_KEY_PASSWORD: ${{ secrets.ANDROID_RELEASE_KEY_PASSWORD }}
 
   publish:
     needs: [checks, mobile]
@@ -31,14 +36,16 @@ jobs:
       - run: npm run build
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
-          name: android-debug-apk
+          name: android-release-apk
           path: release
-      - name: Attach APK and CJK dataset
+      - run: npm run export:flashcards -- release
+      - name: Attach APK, dataset and flashcards
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ github.ref_name }}
         run: |
+          test "$RELEASE_TAG" = "v$(node -p 'require("./package.json").version')"
           notes="$(mktemp)"
           awk -v version="${RELEASE_TAG#v}" '$1 == "##" {if (found) exit; found = ($2 == "[" version "]")} found && $1 != "##"' CHANGELOG.md > "$notes"
           test -s "$notes"
-          gh release create "$RELEASE_TAG" --verify-tag --title "$RELEASE_TAG" --notes-file "$notes" release/*.apk dist/client/datasets/cjk-v1.json
+          gh release create "$RELEASE_TAG" --verify-tag --title "$RELEASE_TAG" --notes-file "$notes" release/*.apk release/*.txt release/*.tsv release/CJK-SOURCES.md dist/client/datasets/cjk-v1.json

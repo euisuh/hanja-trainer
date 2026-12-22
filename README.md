@@ -8,11 +8,13 @@ Spaced-repetition trainer for Chinese-origin characters, taught across three
 tracks at once: Korean Hanja (한자능력검정), Japanese Kanji (JLPT/漢検) and
 Chinese Hanzi (HSK/通用规范汉字表). The same character is shown with its shared
 core meaning and its three readings, so the tracks reinforce each other. It is a
-single-user, keyboard-first app (1-4 answer, Enter advance, Esc pause) that also
-works on mobile. Example sentences come from real corpora and textbooks; none are
+keyboard-first personal trainer with per-device profiles, mobile support, and a
+public read-only dictionary API. Use 1–4 to answer, Enter to advance, and Esc to pause. Example sentences come from real corpora and textbooks; none are
 AI-generated.
 
-Live demo: https://hanja.uiseoya.com (Continue as guest; no signup, progress kept 7 days in your browser)
+Guest practice and public data require a 0.2.0 deployment of the
+[hosted app](https://hanja.uiseoya.com). On a 0.2.0 deploy, choose **Continue as guest** to
+practice without signing up. Guest progress is kept for seven days.
 
 ## How it works
 
@@ -85,13 +87,15 @@ stubbed so the shadowing panel can be captured headlessly.
 
 ## Status and limits
 
+- The app interface is in Korean. Curriculum readings cover all three tracks.
 - About 160 authored Talk lines (listed in `data/conversation/audio-todo.json`)
   have no generated audio yet; the card falls back to the browser's
   `speechSynthesis` voice, which varies by device and can be absent.
 - Speech feedback compares the recognizer's transcript with the target line. It
   is a text diff, not a pronunciation or pitch-accent score.
 - Guest accounts are per-visitor sandboxes: a fresh profile per browser, kept
-  7 days, never shared or merged.
+  7 days. Guests can export progress and restore it from a regular profile.
+  Progress backups use compact JSON and support imports up to 12 MiB.
 - The mobile wrappers build in CI but are not published to any store.
 - Open items are tracked in [GitHub issues](https://github.com/euisuh/hanja-trainer/issues).
 
@@ -139,6 +143,16 @@ this release and pass it a canonical character key.
 <script type="module" src="https://hanja.uiseoya.com/embed/hanja-card.js"></script>
 <hanja-card key="學"></hanja-card>
 ```
+
+### Flashcards for Anki and Pleco
+
+Generate the release files with `npm run export:flashcards`. In Anki, use
+**File → Import** with the `cjk-v1-anki-*.txt` file for each track you want.
+Each deck prompts with a character and shows its reading and gloss.
+In Pleco, import `cjk-v1-pleco.tsv` as a UTF-8 text flashcard file.
+Keep `CJK-SOURCES.md` with the files when sharing them.
+[Anki text import](https://docs.ankiweb.net/manual/importing/text-files) ·
+[Pleco flashcard import](https://android.pleco.com/manual/240/flash.html)
 
 ## Development
 

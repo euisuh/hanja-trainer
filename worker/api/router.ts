@@ -374,7 +374,8 @@ async function handleApiRequest(request: Request, env: ApiEnv, now: number, nati
       // Worker responses are not edge-cached by cache-control alone; look up explicitly.
       // SAFETY: `default` exists on the Workers CacheStorage but not in lib.dom; absent under Node tests.
       const edge = (globalThis.caches as (CacheStorage & { default?: Cache }) | undefined)?.default;
-      const cached = await edge?.match(request);
+      const cacheKey = new Request(url.origin + pathname);
+      const cached = await edge?.match(cacheKey);
       if (cached) return cached;
       const character = await getCharacter(env.DB, key);
       if (!character) return Response.json({ error: "character_not_found" }, { status: 404, headers });
@@ -387,7 +388,7 @@ async function handleApiRequest(request: Request, env: ApiEnv, now: number, nati
         tracks: character.tracks,
         sentences: character.sentences,
       }, { headers });
-      await edge?.put(request, response.clone());
+      await edge?.put(cacheKey, response.clone());
       return response;
     }
     const credentials: SessionCredentials = native
@@ -463,8 +464,8 @@ async function handleApiRequest(request: Request, env: ApiEnv, now: number, nati
     }
 
     if (record.is_demo) {
-      // Sandboxes cannot touch credentials or profile management, and every write spends quota.
-      if (pathname === "/api/pin" || (pathname.startsWith("/api/profiles") && request.method !== "GET")) {
+      // Block bulk restores before charging the guest write quota.
+      if (pathname === "/api/import" || pathname === "/api/pin" || (pathname.startsWith("/api/profiles") && request.method !== "GET")) {
         return error(403, "demo_forbidden", "Not available in the demo");
       }
       if (!await touchGuest(env.DB, record.id, now)) {

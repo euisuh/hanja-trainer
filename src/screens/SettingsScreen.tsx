@@ -8,6 +8,7 @@ import { SoundSetting } from "../features/settings/SoundSetting";
 import { TrackToggles } from "../features/settings/TrackToggles";
 import { ProfileSettings } from "../features/settings/ProfileSettings";
 import { useSettings } from "../features/settings/useSettings";
+import { useActiveProfile } from "../features/profile/ProfileContext";
 import { PinSettings } from "../features/pin/PinSettings";
 import { apiClient } from "../lib/apiClient";
 import { trackThemes } from "../features/tracks/trackTheme";
@@ -18,6 +19,7 @@ import "../features/settings/settings.css";
 export function SettingsScreen() {
   const navigate = useNavigate();
   const settings = useSettings();
+  const { isGuest } = useActiveProfile();
   const [retestError, setRetestError] = useState("");
   const [exporting, setExporting] = useState(false);
   const [exportError, setExportError] = useState(false);
@@ -36,7 +38,7 @@ export function SettingsScreen() {
     setExportError(false);
     try {
       const data = await apiClient.exportLearningData();
-      const file = new File([JSON.stringify(data, null, 2)], "hanja-progress.json", { type: "application/json" });
+      const file = new File([JSON.stringify(data)], "hanja-progress.json", { type: "application/json" });
       if (navigator.canShare?.({ files: [file] })) {
         await navigator.share({ files: [file] });
       } else {
@@ -93,11 +95,11 @@ export function SettingsScreen() {
               {retestError && <p role="alert">{retestError}</p>}
             </section>
             <button className="settings-about-link" disabled={exporting} onClick={() => void downloadLearningData()} type="button">{exporting ? "학습 기록 준비 중…" : "학습 기록 내보내기"}</button>
-            <label>학습 기록 가져오기 <input accept=".json,application/json" disabled={importStatus === "pending"} type="file" onChange={(event) => {
+            {isGuest ? <p>백업은 일반 프로필에서 가져올 수 있습니다.</p> : <label>학습 기록 가져오기 <input accept=".json,application/json" disabled={importStatus === "pending"} type="file" onChange={(event) => {
               const file = event.currentTarget.files?.[0];
               event.currentTarget.value = "";
               if (file) void restoreLearningData(file);
-            }} /></label>
+            }} /></label>}
             {importStatus === "done" && <p role="status">학습 기록을 가져왔습니다.</p>}
             {importStatus === "error" && <p role="alert">학습 기록을 가져오지 못했습니다. 백업 파일과 용량을 확인해 주세요.</p>}
             {exportError && <p role="alert">학습 기록을 내보내지 못했습니다. 다시 시도해 주세요.</p>}

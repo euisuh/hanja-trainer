@@ -5,15 +5,16 @@ npx wrangler whoami
 npx wrangler d1 migrations apply DB --remote --config wrangler.production.jsonc
 npm run seed:remote -- --config=wrangler.production.jsonc
 npm run deploy:prod
-curl -i https://hanja.uiseoya.com/api/health
-curl -i https://hanja.uiseoya.com/detail/%E4%B8%80
+node scripts/smoke-prod.mjs
 ```
 
 Run remote migrations and the seed before deploying Worker code that depends
 on them. Only apply reviewed, merged migrations. Before deploying dependent
 Worker code, verify the expected remote schema with read-only checks such as
 `PRAGMA table_info(table_name)` or a query of `sqlite_schema`. Then verify the
-root SPA, one deep link, and `/api/health` after deploy.
+root SPA, one deep link, public character API, OpenAPI file, character embed,
+dataset and guest setup with the smoke script. It creates one temporary guest.
+Pass a staging origin as the first argument to check a staged deploy.
 `hanja.uiseoya.com` is deliberately public so it works on remote devices
 without a Cloudflare login. Cloudflare Access is off, and the app does not
 implement Internet account authentication. Use read-only checks from a shell
@@ -90,3 +91,19 @@ build, set `VITE_API_ORIGIN` to that URL before running `npm run build:mobile`.
 
 For existing local D1 data created before the config split, retain its original
 database ID in your local config. Wrangler keys local state by D1 ID.
+
+## Tagged releases
+
+After the production smoke check passes, date the matching changelog entry and
+tag that commit with the version in `package.json` and `package-lock.json`.
+The release workflow packages the signed Android APK, CJK JSON dataset, Anki
+and Pleco text files, and source attribution.
+
+Configure the existing Android release keystore in GitHub Actions using the
+`ANDROID_RELEASE_KEYSTORE_BASE64`, `ANDROID_RELEASE_STORE_PASSWORD`,
+`ANDROID_RELEASE_KEY_ALIAS`, and `ANDROID_RELEASE_KEY_PASSWORD` secrets.
+Keep the release signing key for future updates. Tagged builds require the
+release signing credentials. The debug APK from v0.1.0 must be uninstalled
+before installing an APK signed with the release key. Export progress before
+uninstalling if you need a backup.
+[Android app signing](https://developer.android.com/studio/publish/app-signing)
