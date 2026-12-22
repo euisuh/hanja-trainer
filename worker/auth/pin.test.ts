@@ -133,6 +133,19 @@ describe("device PIN", () => {
     }
   });
 
+  it("shares failed PIN attempts across unlock, change and removal", async () => {
+    const { env, sqlite } = setup(); databases.push(sqlite);
+    const now = Date.now();
+    await setDevicePin(env.DB, 1, "1234", undefined, now);
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      await expect(unlockDevice(env.DB, 1, "0000", now)).rejects.toMatchObject({ code: "invalid_pin" });
+    }
+    await expect(setDevicePin(env.DB, 1, "5678", "0000", now)).rejects.toMatchObject({ code: "invalid_current_pin" });
+    await expect(removeDevicePin(env.DB, 1, "0000", now)).rejects.toMatchObject({ code: "pin_locked", retryAfter: 60 });
+    await expect(setDevicePin(env.DB, 1, "5678", "1234", now)).rejects.toMatchObject({ code: "pin_locked" });
+    await expect(removeDevicePin(env.DB, 1, "1234", now + 60_000)).resolves.toBeUndefined();
+  });
+
   it("rejects a stale initial PIN set after a concurrent PIN set wins", async () => {
     const fixture = setup(); databases.push(fixture.sqlite);
     let release!: () => void;

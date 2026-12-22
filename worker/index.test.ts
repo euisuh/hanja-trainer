@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import worker from "./index";
 
-describe.each(["/api/v1/openapi.yaml", "/embed/hanja-card.js"])("%s", (path) => {
+describe.each(["/api/v1/openapi.yaml", "/embed/hanja-card.js", "/datasets/cjk-v1.json"])("%s", (path) => {
   it.each([
     [200, "text/plain", 200, "asset"],
     [404, "text/plain", 404, "asset"],

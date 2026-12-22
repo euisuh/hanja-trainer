@@ -1,3 +1,4 @@
+import { dictionaryServer, httpVersions, type JsonValue } from "../../shared/dictionary-mcp.mjs";
 /* oxlint-disable anti-slop/no-unknown-parameters, anti-slop/no-runtime-typeof, anti-slop/require-safety-comment-for-type-assertion, anti-slop/no-unsafe-dictionary-type, anti-slop/no-conditional-empty-object-spread -- Existing request router predates changed-file lint; conversation route follows its established validation contract. */
 import { TRACKS, type Track } from "../../shared/types";
 import { MAX_REVIEW_BATCH_SIZE, PROFILE_EXPECTATION_HEADER, SESSION_TOKEN_HEADER, SESSION_TRANSPORT_HEADER, type ApiErrorBody, type ClientConfigResponse, type SessionMode, type StartSessionRequest } from "../../shared/api";
@@ -54,6 +55,7 @@ function withCors(response: Response, origin: string): Response {
   const headers = new Headers(response.headers);
   headers.set("access-control-allow-origin", origin);
   headers.set("access-control-expose-headers", `${SESSION_TOKEN_HEADER}, retry-after`);
+  if (headers.has("x-hanja-backup-warning")) headers.append("access-control-expose-headers", "x-hanja-backup-warning");
   headers.append("vary", "origin");
   return new Response(response.body, { status: response.status, statusText: response.statusText, headers });
 }
@@ -296,8 +298,6 @@ async function dispatchApiRequest(request: Request, env: Env, profileId: number,
   return error(404, "not_found", "API route was not found");
 }
 
-type JsonValue = null | boolean | number | string | JsonValue[] | { [key: string]: JsonValue };
-
 async function readJson(request: Request, limit = 65_536): Promise<JsonValue> {
   const oversized = () => new PinError(413, "body_too_large", "Request body exceeds the byte limit");
   if (Number(request.headers.get("content-length")) > limit) throw oversized();
@@ -339,6 +339,8 @@ function profileId(value: unknown): number {
 }
 
 export async function routeApiRequest(request: Request, env: Env, now = Date.now(), ctx?: Pick<ExecutionContext, "waitUntil">): Promise<Response> {
+  const url = new URL(request.url);
+  if (url.pathname === "/mcp") return handleMcp(request, url, env, now, ctx);
   const origin = nativeOrigin(request);
   if (!origin) return handleApiRequest(request, env, now, false, ctx);
   if (request.method === "OPTIONS") {
@@ -356,12 +358,43 @@ export async function routeApiRequest(request: Request, env: Env, now = Date.now
   return withCors(await handleApiRequest(request, env, now, true, ctx), origin);
 }
 
-async function cacheDictionaryResponse(url: string, ctx: Pick<ExecutionContext, "waitUntil"> | undefined, load: () => Promise<Response>) {
+async function dictionaryRateLimit(request: Request, env: ApiEnv): Promise<Response | null> {
+  const key = request.headers.get("cf-connecting-ip") ?? request.url;
+  if ((await env.DICTIONARY_LIMIT.limit({ key })).success) return null;
+  return Response.json({ error: "rate_limited" }, { status: 429, headers: {
+    "access-control-allow-origin": "*", "cache-control": "no-store", "retry-after": "60",
+  } });
+}
+
+async function handleMcp(request: Request, url: URL, env: ApiEnv, now: number, ctx?: Pick<ExecutionContext, "waitUntil">): Promise<Response> {
+  const origin = request.headers.get("origin");
+  if (origin !== null && origin !== url.origin) return new Response(null, { status: 403 });
+  if (request.method !== "POST") return new Response(null, { status: 405, headers: { allow: "POST" } });
+  const version = request.headers.get("mcp-protocol-version");
+  if (version !== null && !httpVersions.includes(version)) return new Response(null, { status: 400 });
+  const limited = await dictionaryRateLimit(request, env);
+  if (limited) return limited;
+  let message: JsonValue;
+  try {
+    message = await readJson(request, 16_384);
+  } catch (caught) {
+    if (caught instanceof PinError && caught.status === 413) return new Response(null, { status: 413 });
+    return Response.json({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error" } }, { status: 400 });
+  }
+  const handle = dictionaryServer(url.origin, (target, init) =>
+    handleApiRequest(new Request(target, init), env, now, false, ctx, true), httpVersions);
+  const result = await handle(message);
+  return result === undefined ? new Response(null, { status: 202 }) : Response.json(result);
+}
+
+async function cacheDictionaryResponse(url: string, request: Request, env: ApiEnv, alreadyLimited: boolean, ctx: Pick<ExecutionContext, "waitUntil"> | undefined, load: () => Promise<Response>) {
   // SAFETY: Workers adds the default edge cache to CacheStorage. Node tests omit it.
   const edge = (globalThis.caches as (CacheStorage & { default?: Cache }) | undefined)?.default;
   const key = new Request(url);
   const cached = await edge?.match(key);
   if (cached) return cached;
+  const limited = alreadyLimited ? null : await dictionaryRateLimit(request, env);
+  if (limited) return limited;
   const response = await load();
   if (edge && response.ok) {
     const write = edge.put(key, response.clone());
@@ -371,7 +404,7 @@ async function cacheDictionaryResponse(url: string, ctx: Pick<ExecutionContext, 
   return response;
 }
 
-async function handleApiRequest(request: Request, env: ApiEnv, now: number, native: boolean, ctx?: Pick<ExecutionContext, "waitUntil">): Promise<Response> {
+async function handleApiRequest(request: Request, env: ApiEnv, now: number, native: boolean, ctx?: Pick<ExecutionContext, "waitUntil">, alreadyLimited = false): Promise<Response> {
   try {
     const url = new URL(request.url);
     if (!native && request.method !== "GET" && request.method !== "HEAD" && crossSite(request, url)) {
@@ -386,7 +419,7 @@ async function handleApiRequest(request: Request, env: ApiEnv, now: number, nati
         return Response.json({ error: "invalid_reading" }, { status: 400, headers: { "access-control-allow-origin": "*" } });
       }
       const query = new URLSearchParams({ reading });
-      return cacheDictionaryResponse(`${url.origin}${pathname}?${query}`, ctx,
+      return cacheDictionaryResponse(`${url.origin}${pathname}?${query}`, request, env, alreadyLimited, ctx,
         async () => Response.json({ characters: await searchReadings(env.DB, reading) }, { headers }));
     }
     if (request.method === "GET" && pathname === "/api/v1/characters") {
@@ -397,7 +430,7 @@ async function handleApiRequest(request: Request, env: ApiEnv, now: number, nati
         return Response.json({ error: "invalid_character_filter" }, { status: 400, headers });
       }
       const query = new URLSearchParams({ track, level, after });
-      return cacheDictionaryResponse(`${url.origin}${pathname}?${query}`, ctx,
+      return cacheDictionaryResponse(`${url.origin}${pathname}?${query}`, request, env, alreadyLimited, ctx,
         async () => Response.json(await charactersAtLevel(env.DB, track, level, after), { headers }));
     }
     if (request.method === "GET" && pathname.startsWith("/api/v1/characters/")) {
@@ -410,7 +443,7 @@ async function handleApiRequest(request: Request, env: ApiEnv, now: number, nati
         return Response.json({ error: "invalid_character_key" }, { status: 400, headers });
       }
       if (!key || key.includes("/")) return Response.json({ error: "invalid_character_key" }, { status: 400, headers });
-      return cacheDictionaryResponse(url.origin + pathname, ctx, async () => {
+      return cacheDictionaryResponse(url.origin + pathname, request, env, alreadyLimited, ctx, async () => {
         if (compounds) return Response.json({ compounds: await characterCompounds(env.DB, key) }, { headers });
         const character = await getCharacter(env.DB, key);
         if (!character) return Response.json({ error: "character_not_found" }, { status: 404, headers });

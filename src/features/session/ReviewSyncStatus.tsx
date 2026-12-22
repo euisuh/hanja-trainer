@@ -4,7 +4,7 @@ import { discardRejectedReviews, exportPendingReviews, exportRejectedReviews, us
 
 export function ReviewSyncStatus() {
   const { id: profileId } = useActiveProfile();
-  const { pendingCount, rejectedCount, failed, errorCode, retry } = useReviewSyncStatus();
+  const { pendingCount, rejectedCount, failed, errorCode, retry, storageFailed } = useReviewSyncStatus();
   if (pendingCount === 0 && rejectedCount === 0) return null;
 
   const quotaReached = errorCode === "demo_quota";
@@ -27,6 +27,7 @@ export function ReviewSyncStatus() {
   return (
     <aside aria-live="polite" className="review-sync-status" role="status">
       <span>
+        {storageFailed && "기기에 저장할 수 없습니다. 페이지를 닫기 전에 미저장 학습 기록을 내보내세요. "}
         {quotaReached && "게스트 저장 한도에 도달했습니다. " }
         {!quotaReached && pendingCount > 0 && (failed ? `학습 기록 ${pendingCount}건의 저장을 다시 시도합니다. ` : `학습 기록 ${pendingCount}건을 동기화 중입니다. `)}
         {rejectedCount > 0 && `저장하지 못한 학습 기록 ${rejectedCount}건을 보관 중입니다.`}
@@ -34,7 +35,8 @@ export function ReviewSyncStatus() {
       </span>
       {failed && !quotaReached && pendingCount > 0 && <button onClick={retry} type="button">지금 재시도</button>}
       {rejectedCount > 0 && <details><summary>보관 기록 살펴보기</summary><pre>{exportRejectedReviews(profileId)}</pre></details>}
-      {quotaReached && <><Link to="/settings">설정에서 학습 기록 내보내기</Link><button onClick={() => downloadRecords(true)} type="button">미저장 학습 기록 내보내기</button></>}
+      {quotaReached && <Link to="/settings">설정에서 학습 기록 내보내기</Link>}
+      {(quotaReached || storageFailed) && <button onClick={() => downloadRecords(true)} type="button">미저장 학습 기록 내보내기</button>}
       {rejectedCount > 0 && <button onClick={() => downloadRecords()} type="button">기록 내보내기</button>}
       {rejectedCount > 0 && <button onClick={discardRejected} type="button">보관 기록 삭제</button>}
     </aside>

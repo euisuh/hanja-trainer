@@ -30,7 +30,7 @@ characters, variants, readings, compounds, sentences, and structured license
 metadata. Source terms include Unicode data terms, CC BY-SA 4.0 for KANJIDIC2
 and Wiktionary, and CC BY 2.0 FR or CC0 for Tatoeba sentences. Follow the field
 and row attribution in [data/SOURCES.md](data/SOURCES.md). Dictionary endpoints
-allow approximately 120 requests per minute per client IP at each Cloudflare location.
+allow approximately 120 cache misses per minute per client IP at each Cloudflare location.
 
 ```sh
 curl http://localhost:8787/api/v1/characters/%E5%AD%B8
@@ -63,9 +63,15 @@ module allow cross-origin requests. The hosted snippet will work after deploymen
 
 ### Dictionary MCP server
 
-Register the server with your MCP client using the absolute path to this checkout.
-Set `HANJA_API_ORIGIN=http://localhost:8787` in the client’s server environment
-to use a local Worker while the hosted public API is pending release.
+Set the Streamable HTTP server URL to `http://localhost:8787/mcp` for local
+development. The hosted URL will be `https://hanja.uiseoya.com/mcp` after
+deployment. The server provides reading lookup, attributed compounds, and
+curriculum lists without a profile.
+
+For a stdio client, download the dataset archive from a release and run
+`npx -p ./hanja-trainer-cjk-dataset-0.2.0.tgz hanja-dictionary-mcp`,
+or use the script from a checkout. Set `HANJA_API_ORIGIN=http://localhost:8787`
+to query a local Worker.
 
 ```json
 {
@@ -118,8 +124,11 @@ destination profile, import the JSON in Settings. Backups include character sche
 summaries, Talk progress, placement, curriculum completion, and preferences.
 Imports accept both backup versions up to 16 MiB and keep higher-repetition
 schedules. Give the destination the same curriculum content before restoring.
+When a backup exceeds the 16 MiB restore limit, Settings shows a warning and
+asks for a second click before sharing the file.
+
 Offline answers pending on the device are available for separate download when a
-guest reaches its write limit. See [operations](docs/operations.md#profile-list-privacy-and-guest-accounts).
+guest reaches its write limit or the device cannot save the pending queue. See [operations](docs/operations.md#profile-list-privacy-and-guest-accounts).
 
 ### Install the web app
 

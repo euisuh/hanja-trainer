@@ -6,7 +6,7 @@ import { parseReviewRequest } from "../../../shared/review";
 import { createOutbox, type RejectedEntry } from "./outbox";
 
 export type RejectedReview = RejectedEntry;
-export type ReviewSyncStatus = { pendingCount: number; rejectedCount: number; failed: boolean; errorCode: string | null };
+export type ReviewSyncStatus = { pendingCount: number; rejectedCount: number; failed: boolean; storageFailed: boolean; errorCode: string | null };
 
 /* oxlint-disable anti-slop/no-unknown-parameters, anti-slop/no-runtime-typeof, anti-slop/no-unsafe-dictionary-type, anti-slop/require-safety-comment-for-type-assertion -- Transport response validation before durable entries are removed. */
 function validReviewResponse(value: unknown): value is SubmitReviewResponse {
@@ -53,13 +53,13 @@ export const resetAnswerSubmitForTests = reviews.resetForTests;
 export const syncReviewStorageEvent = reviews.syncStorageEvent;
 
 export function reviewSyncStatus(profileId: number, sessionId?: string): ReviewSyncStatus {
-  const { pendingCount, rejectedCount, failed, errorCode } = reviews.status(profileId, sessionId);
-  return { pendingCount, rejectedCount, failed, errorCode };
+  const { pendingCount, rejectedCount, failed, storageFailed, errorCode } = reviews.status(profileId, sessionId);
+  return { pendingCount, rejectedCount, failed, storageFailed, errorCode };
 }
 
 function useSyncStatus(profileId: number, sessionId?: string): ReviewSyncStatus {
-  const { pendingCount, rejectedCount, failed, errorCode } = reviews.useStatus(profileId, sessionId);
-  return { pendingCount, rejectedCount, failed, errorCode };
+  const { pendingCount, rejectedCount, failed, storageFailed, errorCode } = reviews.useStatus(profileId, sessionId);
+  return { pendingCount, rejectedCount, failed, storageFailed, errorCode };
 }
 
 export function useReviewSyncStatus() {

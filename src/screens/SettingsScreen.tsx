@@ -24,6 +24,8 @@ export function SettingsScreen() {
   const [retestError, setRetestError] = useState("");
   const [exporting, setExporting] = useState(false);
   const [exportError, setExportError] = useState("");
+  const [oversizedBackup, setOversizedBackup] = useState<string | null>(null);
+  const [backupWarning, setBackupWarning] = useState(false);
   const [importStatus, setImportStatus] = useState<"idle" | "pending" | "done" | "error">("idle");
   async function restoreLearningData(file: File) {
     setImportStatus("pending");
@@ -38,8 +40,16 @@ export function SettingsScreen() {
     setExporting(true);
     setExportError("");
     try {
-      const data = await apiClient.exportLearningData();
-      await shareBackup(JSON.stringify(data));
+      if (oversizedBackup !== null) {
+        await shareBackup(oversizedBackup);
+        setOversizedBackup(null);
+        return;
+      }
+      setBackupWarning(false);
+      const { json, restoreLimitExceeded } = await apiClient.exportLearningData();
+      setBackupWarning(restoreLimitExceeded);
+      if (restoreLimitExceeded) setOversizedBackup(json);
+      else await shareBackup(json);
     } catch (error) {
       if (error instanceof DOMException && error.name === "AbortError") return;
       setExportError("학습 기록을 내보내지 못했습니다. 다시 시도해 주세요.");
@@ -86,7 +96,8 @@ export function SettingsScreen() {
               <p>커리큘럼별 시작 레벨만 새 결과로 갱신합니다.</p>
               {retestError && <p role="alert">{retestError}</p>}
             </section>
-            <button className="settings-about-link" disabled={exporting} onClick={() => void downloadLearningData()} type="button">{exporting ? "학습 기록 준비 중…" : "학습 기록 내보내기"}</button>
+            <button className="settings-about-link" disabled={exporting} onClick={() => void downloadLearningData()} type="button">{exporting ? "학습 기록 준비 중…" : oversizedBackup !== null ? "복원할 수 없는 백업 내보내기" : "학습 기록 내보내기"}</button>
+            {backupWarning && <p role="alert">이 백업은 16 MiB 한도를 초과하여 앱에서 복원할 수 없습니다.</p>}
             {isGuest ? <p>백업은 일반 프로필에서 가져올 수 있습니다.</p> : <label>학습 기록 가져오기 <input accept=".json,application/json" disabled={importStatus === "pending"} type="file" onChange={(event) => {
               const file = event.currentTarget.files?.[0];
               event.currentTarget.value = "";

@@ -95,7 +95,8 @@ database ID in your local config. Wrangler keys local state by D1 ID.
 ## Tagged releases
 
 Date the matching changelog entry on the reviewed main commit and tag it with
-the version in both package manifests. The tag runs CI, applies migrations,
+the version in both package manifests. The tag must point to a commit on main.
+The release workflow verifies ancestry before CI, then applies migrations,
 deploys the Worker, and smoke-tests production before publication. Configure
 the `production` GitHub environment with `CLOUDFLARE_ACCOUNT_ID` as a variable
 and `CLOUDFLARE_API_TOKEN` as a secret with Worker deployment and D1 migration

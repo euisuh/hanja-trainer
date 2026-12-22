@@ -76,7 +76,7 @@ export function validProfileResponse(value: unknown, expectedProfileId: number):
     && profile.enabledTracks.every((track) => TRACKS.some((candidate) => candidate === track));
 }
 
-function requestJson<T>(path: string, init?: RequestInit, notifyAuth = true, profileBound = true, expectedProfileId: number | null = profileBound ? activeProfileId : null): Promise<T> {
+function requestJson<T>(path: string, init?: RequestInit, notifyAuth = true, profileBound = true, expectedProfileId: number | null = profileBound ? activeProfileId : null, onResponse?: (headers: Headers, text: string) => void): Promise<T> {
   if (profileBound && profileRequestsPaused) return Promise.reject(new Error("Profile request was cancelled"));
   const controller = new AbortController();
   const headers = new Headers(init?.headers);
@@ -121,6 +121,7 @@ function requestJson<T>(path: string, init?: RequestInit, notifyAuth = true, pro
       if (notifyAuth && isAuthenticationError(error)) window.dispatchEvent(new Event(PIN_REQUIRED_EVENT));
       throw error;
     }
+    onResponse?.(response.headers, text);
     return body as T;
   })().finally(() => {
     callerSignal?.removeEventListener("abort", abort);
@@ -246,7 +247,15 @@ export const apiClient = {
     window.dispatchEvent(new Event(ONBOARDING_COMPLETED_EVENT));
     return result;
   },
-  exportLearningData: () => requestJson<unknown>("/api/export"),
+  exportLearningData: async () => {
+    let json = "";
+    let restoreLimitExceeded = false;
+    await requestJson("/api/export", undefined, true, true, activeProfileId, (headers, text) => {
+      json = text;
+      restoreLimitExceeded = headers.get("x-hanja-backup-warning") === "restore-limit-exceeded";
+    });
+    return { json, restoreLimitExceeded };
+  },
   importLearningData: async (file: File) => {
     await requestJson<{ imported: true }>("/api/import", { method: "POST", headers: { "content-type": "application/json" }, body: file });
     window.dispatchEvent(new Event(SETTINGS_UPDATED_EVENT));

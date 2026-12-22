@@ -4,7 +4,7 @@ import { discardRejectedSummaries, exportPendingSummaries, exportRejectedSummari
 
 export function SessionSummaryStatus() {
   const { id: profileId } = useActiveProfile();
-  const { errorCode, pendingCount, pendingFailed, rejectedCount, retry } = useSessionSummaryStatus();
+  const { errorCode, pendingCount, pendingFailed, rejectedCount, retry, storageFailed } = useSessionSummaryStatus();
   if (pendingCount === 0 && rejectedCount === 0) return null;
 
   const quotaReached = errorCode === "demo_quota";
@@ -25,6 +25,7 @@ export function SessionSummaryStatus() {
   return (
     <aside aria-live="polite" className="review-sync-status session-summary-status" role="status">
       <span>
+        {storageFailed && "기기에 저장할 수 없습니다. 페이지를 닫기 전에 미저장 학습 결과을 내보내세요. "}
         {quotaReached && "게스트 저장 한도에 도달했습니다. " }
         {!quotaReached && pendingCount > 0 && (pendingFailed ? `학습 결과를 저장하지 못했습니다 · ${pendingCount}` : `학습 결과 저장 중 · ${pendingCount}`)}
         {pendingCount > 0 && rejectedCount > 0 && " "}
@@ -32,7 +33,8 @@ export function SessionSummaryStatus() {
         {errorCode && <code>{errorCode}</code>}
       </span>
       {pendingFailed && !quotaReached && pendingCount > 0 && <button onClick={retry} type="button">저장 다시 시도</button>}
-      {quotaReached && <><Link to="/settings">설정에서 학습 기록 내보내기</Link><button onClick={() => downloadRecords(true)} type="button">미저장 학습 결과 내보내기</button></>}
+      {quotaReached && <Link to="/settings">설정에서 학습 기록 내보내기</Link>}
+      {(quotaReached || storageFailed) && <button onClick={() => downloadRecords(true)} type="button">미저장 학습 결과 내보내기</button>}
       {rejectedCount > 0 && <button onClick={() => downloadRecords()} type="button">결과 내보내기</button>}
       {rejectedCount > 0 && <button onClick={discardRejected} type="button">보관 결과 삭제</button>}
     </aside>

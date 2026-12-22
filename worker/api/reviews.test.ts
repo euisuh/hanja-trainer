@@ -78,13 +78,16 @@ function setup() {
   sqlite.exec(emitSeedSql(parseSeed(JSON.parse(readFileSync("data/characters/kr-8geup.json", "utf8")) as unknown)));
   sqlite.exec(emitSeedSql(parseSeed(JSON.parse(readFileSync("data/characters/jp-jlpt-n5.json", "utf8")) as unknown)));
   sqlite.exec(emitSeedSql(parseSeed(JSON.parse(readFileSync("data/characters/cn-hsk1.json", "utf8")) as unknown)));
-  const env: Env = {
+  return { sqlite, budget, env: dictionaryTestEnv(sqlite, budget) };
+}
+
+function dictionaryTestEnv(sqlite: DatabaseSync, budget: QueryBudget): Env {
+  return {
     DB: d1(sqlite, budget),
     DICTIONARY_LIMIT: { limit: async () => ({ success: true }) },
     get AUDIO(): R2Bucket { throw new Error("Unexpected audio access"); },
     get ASSETS(): Fetcher { throw new Error("Unexpected asset access"); },
   };
-  return { sqlite, budget, env };
 }
 
 function post(path: string, body: unknown, env: Env) {
@@ -166,8 +169,17 @@ describe("review and session API", () => {
       sqlite.exec(readFileSync(`migrations/${name}.sql`, "utf8"));
     }
     sqlite.exec(emitSeedSql(parseSeed(JSON.parse(readFileSync("data/characters/kr-4geup.json", "utf8")) as unknown)));
+    sqlite.exec(emitSeedSql(parseSeed(JSON.parse(readFileSync("data/characters/jp-jlpt-n5.json", "utf8")) as unknown)));
     sqlite.exec(readFileSync("migrations/0035_reading_index.sql", "utf8"));
-    const env = { DB: d1(sqlite, { bindingCalls: 0, statements: 0 }) } as Env;
+    expect(sqlite.prepare("SELECT normalized FROM reading_index WHERE normalized = 'ひと-つ'").get()).toBeDefined();
+    sqlite.exec(readFileSync("migrations/0036_normalize_japanese_reading_markers.sql", "utf8"));
+    expect(sqlite.prepare("SELECT normalized FROM reading_index WHERE normalized = 'ひと-つ'").get()).toBeUndefined();
+    const japanese = sqlite.prepare(`
+      SELECT c.key FROM reading_index ri JOIN characters c ON ri.character_id = c.id
+      WHERE ri.track = 'jp' AND ri.normalized = 'ひとつ'
+    `).all();
+    expect(japanese).toContainEqual({ key: "一" });
+    const env = dictionaryTestEnv(sqlite, { bindingCalls: 0, statements: 0 });
     const response = await routeApiRequest(new Request("https://test/api/v1/search?reading=적"), env);
     expect(await response.json()).toMatchObject({ characters: expect.arrayContaining([expect.objectContaining({ key: "籍" })]) });
   });
@@ -206,6 +218,11 @@ describe("review and session API", () => {
     ["ba4", "八"],
     ["bā", "八"],
     ["ビ", "日"],
+    ["ひとつ", "一"],
+    ["ひと-つ", "一"],
+    ["まなぶ", "學"],
+    ["ガク", "學"],
+    ["がく", "學"],
   ])("normalizes public reading %s", async (reading, key) => {
     const { sqlite, env } = setup(); databases.push(sqlite);
     sqlite.exec(emitSeedSql(parseSeed(JSON.parse(readFileSync("data/characters/kr-4geup.json", "utf8")) as unknown)));
@@ -236,6 +253,50 @@ describe("review and session API", () => {
     } finally {
       vi.unstubAllGlobals();
     }
+  });
+
+  it("serves a cached reading after the caller exhausts its quota", async () => {
+    const { sqlite, env } = setup(); databases.push(sqlite);
+    const entries = new Map<string, Response>();
+    vi.stubGlobal("caches", { default: {
+      match: async (key: Request) => entries.get(key.url)?.clone(),
+      put: async (key: Request, response: Response) => { entries.set(key.url, response); },
+    } });
+    const limit = vi.fn().mockResolvedValueOnce({ success: true }).mockResolvedValue({ success: false });
+    env.DICTIONARY_LIMIT.limit = limit;
+    const search = (reading: string) => routeApiRequest(new Request(`https://test/api/v1/search?reading=${reading}`), env);
+    try {
+      expect((await search("ba")).status).toBe(200);
+      expect((await search("other")).status).toBe(429);
+      expect((await search("bā")).status).toBe(200);
+      expect(limit.mock.calls).toEqual([
+        [{ key: "https://test/api/v1/search?reading=ba" }],
+        [{ key: "https://test/api/v1/search?reading=other" }],
+      ]);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("serves MCP tools without profile access and validates HTTP transport", async () => {
+    const { sqlite, env } = setup(); databases.push(sqlite);
+    const url = "https://test/mcp";
+    const send = (body: { id?: number; method: string; params?: { protocolVersion: string } | { name: string; arguments: { reading: string } } }, headers?: HeadersInit) => routeApiRequest(new Request(url, {
+      method: "POST", body: JSON.stringify({ jsonrpc: "2.0", ...body }), headers,
+    }), env);
+    const initialized = await send({ id: 1, method: "initialize", params: { protocolVersion: "2025-11-25" } });
+    expect(await initialized.json()).toMatchObject({ id: 1, result: { protocolVersion: "2025-11-25" } });
+    expect((await send({ method: "notifications/initialized" })).status).toBe(202);
+    expect((await routeApiRequest(new Request(url), env)).status).toBe(405);
+    expect((await send({ id: 2, method: "ping" }, { origin: "https://other.test" })).status).toBe(403);
+    expect((await send({ id: 2, method: "ping" }, { "mcp-protocol-version": "invalid" })).status).toBe(400);
+    const result = await send({
+      id: 3, method: "tools/call", params: { name: "lookup_reading", arguments: { reading: "ひとつ" } },
+    });
+    const body = await result.json<{ result: { content: { text: string }[] } }>();
+    expect(JSON.parse(body.result.content[0].text)).toMatchObject({ data: { characters: [{ key: "一" }] } });
+    env.DICTIONARY_LIMIT.limit = async () => ({ success: false });
+    expect((await send({ id: 4, method: "tools/list" })).status).toBe(429);
   });
 
   it("limits distinct searches before they can query D1", async () => {

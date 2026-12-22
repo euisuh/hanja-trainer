@@ -253,10 +253,28 @@ describe("durable pending reviews", () => {
     setAnswerSubmitProfile(1);
     expect(() => enqueuePendingReview(1, review("private", 0))).not.toThrow();
     expect(pendingReviewCount(1)).toBe(1);
+    expect(reviewSyncStatus(1).storageFailed).toBe(true);
+    expect(reviewSyncStatus(2).storageFailed).toBe(false);
     connection.onLine = true;
     setAnswerSubmitProfile(1);
 
     await vi.waitFor(() => expect(pendingReviewCount(1)).toBe(0));
+  });
+
+  it("isolates unowned quarantined data from every profile", async () => {
+    const storage = localStorageStub();
+    const key = `${storageKey}:rejected:unowned`;
+    const raw = JSON.stringify({ profileId: null, raw: "private", errorCode: "invalid_stored_queue" });
+    storage.setItem(key, raw);
+    vi.stubGlobal("localStorage", storage);
+    vi.resetModules();
+    const fresh = await import("./useAnswerSubmit");
+
+    for (const profileId of [1, 2]) {
+      expect(fresh.exportRejectedReviews(profileId)).toBe("[]");
+      fresh.discardRejectedReviews(profileId);
+    }
+    expect(storage.getItem(key)).toBe(raw);
   });
 
   it("reports the latest permanent rejection code", async () => {

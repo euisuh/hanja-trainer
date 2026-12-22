@@ -4,7 +4,7 @@ import type { Track } from "../../shared/types";
 
 const toneGroups = { a: "āáǎà", e: "ēéěè", i: "īíǐì", o: "ōóǒò", u: "ūúǔù", v: "üǖǘǚǜ" };
 export function normalizeReading(reading: string) {
-  const kana = toHiragana(reading.normalize("NFKC").trim()).replace(/^-+|-+$/gu, "");
+  const kana = toHiragana(reading.normalize("NFKC").trim()).replaceAll("-", "");
   const pinyin = kana.toLowerCase().replace(/u:/gu, "ü");
   if (!/^[a-züāáǎàēéěèīíǐìōóǒòūúǔùǖǘǚǜ]+[0-5]?$/u.test(pinyin)) return kana;
   return Object.entries(toneGroups).reduce(

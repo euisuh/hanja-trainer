@@ -39,5 +39,6 @@ test("dictionary tools use bounded inputs, encoded URLs and preserve sources", a
   assert.equal(calls[2].searchParams.get("after"), "日");
   assert.equal((await call("level_list", { track: "jp", level: "N5", after: "日".repeat(17) })).error.code, -32602);
   assert.equal((await call("compounds", { key: "../settings" })).error.code, -32602);
+  assert.equal((await call("compounds", { key: "\uD800" })).error.code, -32602);
   assert.equal(calls.length, 3);
 });

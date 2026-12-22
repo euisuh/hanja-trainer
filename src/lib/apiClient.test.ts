@@ -12,6 +12,17 @@ describe("API response errors", () => {
     vi.unstubAllGlobals();
   });
 
+  it("preserves the backup response and flags exports above the restore limit", async () => {
+    const json = JSON.stringify({ log: "學".repeat(6 * 1024 * 1024) });
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(json, {
+      headers: { "content-type": "application/json", "x-hanja-backup-warning": "restore-limit-exceeded" },
+    })));
+
+    const backup = await apiClient.exportLearningData();
+    expect(backup.restoreLimitExceeded).toBe(true);
+    expect(backup.json === json).toBe(true);
+  });
+
   it("reports a redirected HTML login page as authentication required", async () => {
     const response = new Response("<html>Access login</html>", { status: 200, headers: { "content-type": "text/html" } });
     Object.defineProperty(response, "redirected", { value: true });

@@ -33,6 +33,12 @@ assert.equal(embed.headers.get("access-control-allow-origin"), "*");
 assert.match(await embed.text(), /customElements\.define/u);
 const dataset = await check("/datasets/cjk-v1.json", /application\/json/u);
 assert.equal((await dataset.json()).schemaVersion, 1);
+const mcp = await check("/mcp", /application\/json/u, {
+  method: "POST",
+  headers: { "content-type": "application/json", accept: "application/json, text/event-stream" },
+  body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-11-25" } }),
+});
+assert.equal((await mcp.json()).result.protocolVersion, "2025-11-25");
 const guest = await check("/api/demo/session", /application\/json/u, { method: "POST" });
 assert.equal((await guest.json()).demo, true);
 assert.match(guest.headers.get("set-cookie") ?? "", /hanja_session=/u);

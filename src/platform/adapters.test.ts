@@ -42,6 +42,15 @@ it.each(["android", "ios"])("shares a UTF-8 cache file on %s", async (platform) 
   expect(rmdir).toHaveBeenLastCalledWith({ path: expect.stringMatching(/^hanja-progress-/u), directory: "CACHE", recursive: true });
 });
 
+it("preserves a share error when cache cleanup also fails", async () => {
+  native.platform = "android";
+  writeFile.mockResolvedValueOnce({ uri: "file:///cache/hanja-progress.json" });
+  share.mockRejectedValueOnce(new Error("Share unavailable"));
+  rmdir.mockRejectedValueOnce(new Error("Cache unavailable"));
+  const { shareBackup } = await import("./shareBackup");
+  await expect(shareBackup("{}")).rejects.toThrow("Share unavailable");
+});
+
 const TOKEN_KEY = "hanja-trainer:session-token";
 
 beforeEach(() => {

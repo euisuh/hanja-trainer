@@ -13,7 +13,9 @@ export async function shareBackup(json: string) {
     } catch (error) {
       if (!(error instanceof Error && /cancel/iu.test(error.message))) throw error;
     } finally {
-      await Filesystem.rmdir({ path: cacheFolder, directory: Directory.Cache, recursive: true });
+      try {
+        await Filesystem.rmdir({ path: cacheFolder, directory: Directory.Cache, recursive: true });
+      } catch { /* Cache cleanup must preserve the share outcome. */ }
     }
     return;
   }
