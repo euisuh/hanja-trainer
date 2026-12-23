@@ -181,7 +181,7 @@ describe("review and session API", () => {
 
   it("backfills normalized readings for deployed curriculum rows", async () => {
     const sqlite = new DatabaseSync(":memory:"); databases.push(sqlite);
-    for (const name of ["0001_init", "0013_sentence_readings", "0015_curriculum_unit_level_ord"]) {
+    for (const name of ["0001_init", "0008_unit_test_out", "0013_sentence_readings", "0015_curriculum_unit_level_ord"]) {
       sqlite.exec(readFileSync(`migrations/${name}.sql`, "utf8"));
     }
     sqlite.exec(emitSeedSql(parseSeed(JSON.parse(readFileSync("data/characters/kr-4geup.json", "utf8")) as unknown)));

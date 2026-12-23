@@ -6,7 +6,7 @@ import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { getCharacter, listByTrackLevel, listByUnit, searchDistractors } from "../worker/db/characters.ts";
 import type { SeedDocument, SeedTrackEntry } from "../shared/types.ts";
 import { applyMigrations } from "../worker/test/schema.ts";
-import { emitSeedSql, emitSentenceSeedSql, levelOrdFor, parseSeed, parseSentenceSeed, parseWordSeed } from "./seed.ts";
+import { emitSeedSql, emitSentenceSeedSql, emitWordPruneSql, emitWordSeedSql, levelOrdFor, parseSeed, parseSentenceSeed, parseWordSeed } from "./seed.ts";
 
 function d1(sqlite: DatabaseSync): D1Database {
   const adapter = {
@@ -88,10 +88,8 @@ test("seed validation, round-trip, idempotency, and queries", async () => {
 
   const sqlite = new DatabaseSync(":memory:");
   try {
-    // Deliberately exercise only the schema columns emitted by character seeds.
-    sqlite.exec(await readFile("migrations/0001_init.sql", "utf8"));
-    sqlite.exec(await readFile("migrations/0013_sentence_readings.sql", "utf8"));
-    sqlite.exec(await readFile("migrations/0015_curriculum_unit_level_ord.sql", "utf8"));
+    // Full schema: unit pruning consults curriculum_unit_completion_members.
+    applyMigrations(sqlite);
     const sql = emitSeedSql(document);
     assert.doesNotMatch(sql, /\b(?:BEGIN|COMMIT)\b/);
     sqlite.exec(sql);
@@ -220,4 +218,34 @@ test("word seeds validate track-specific readings, levels, and revision hosts", 
   assert.throws(() => parseWordSeed({ words: [{ ...base, track: "cn", reading: "xue2 xiao4", level: "HSK 1", sourceUrl: "https://zh.wiktionary.org/w/index.php?title=學校&oldid=3" }] }), /tone-marked pinyin/);
   assert.throws(() => parseWordSeed({ words: [{ ...base, track: "cn", reading: "xué xiào", level: "HSK 1", sourceUrl: "https://ja.wiktionary.org/w/index.php?title=學校&oldid=3" }] }), /immutable cn Wiktionary revision/);
   assert.throws(() => parseWordSeed({ words: [{ ...base, track: "kr", glyph: "韓國語", reading: "한국어", level: "8급", sourceUrl: "https://ko.wiktionary.org/w/index.php?title=한국어&oldid=1", members: ["韓", "國", "語"] }] }), /two-character compound/);
+});
+
+test("prune drops removed words and unit members but keeps completed ones", () => {
+  const sqlite = new DatabaseSync(":memory:");
+  try {
+    applyMigrations(sqlite);
+    const entry = (key: string) => ({
+      key, meaningEn: "m", meaningKo: "뜻", variants: {}, strokeCount: null,
+      tracks: [{ track: "kr", glyph: key, reading: "가나", level: "8급", levelOrd: 1 }],
+    });
+    const characters = (units: string[][]) => parseSeed({
+      characters: ["一", "二", "三"].map(entry),
+      curriculumUnits: units.map((keys, index) => ({ track: "kr", level: "8급", ord: index + 1, title: "t", subtitle: "s", members: keys.map((key, ord) => ({ key, ord: ord + 1 })) })),
+    });
+    sqlite.exec(emitSeedSql(characters([["一", "二", "三"]])));
+    sqlite.exec("INSERT INTO curriculum_unit_completion_members (unit_id, character_id, completed_at) SELECT m.unit_id, c.id, 1 FROM curriculum_unit_members m JOIN characters c ON c.id=m.character_id WHERE c.key='三'");
+    sqlite.exec(emitSeedSql(characters([["一"]])));
+    const members = () => (sqlite.prepare("SELECT c.key FROM curriculum_unit_members m JOIN characters c ON c.id=m.character_id ORDER BY c.key").all() as { key: string }[]).map(({ key }) => key);
+    assert.deepEqual(members(), ["一", "三"]); // 二 pruned; 三 kept because a learner completed it
+
+    const word = (glyph: string) => ({ track: "kr", glyph, reading: "가나", level: "8급", levelOrd: 1, sourceUrl: "https://ko.wiktionary.org/w/index.php?title=x&oldid=1", members: ["一", "二"] });
+    const both = parseWordSeed({ words: [word("一二"), word("二一")] });
+    const one = parseWordSeed({ words: [word("一二")] });
+    sqlite.exec(emitWordSeedSql(both));
+    sqlite.exec(emitWordSeedSql(one) + emitWordPruneSql([one]));
+    assert.deepEqual((sqlite.prepare("SELECT glyph FROM words").all() as { glyph: string }[]).map(({ glyph }) => glyph), ["一二"]);
+    assert.equal((sqlite.prepare("SELECT COUNT(*) AS n FROM word_members").get() as { n: number }).n, 2);
+  } finally {
+    sqlite.close();
+  }
 });

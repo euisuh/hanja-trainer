@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+import { execFileSync } from "node:child_process";
 import { readFileSync, readdirSync } from "node:fs";
 import type { SeedCharacterEntry, Track } from "../shared/types.ts";
 import { parseSeed, parseSentenceSeed, parseWordSeed } from "./seed.ts";
@@ -23,7 +25,50 @@ export function sharedCompounds(words: SeedWord[]) {
   return [...groups.values()].filter(({ tracks }) => new Set(tracks.map(({ track }) => track)).size >= 2);
 }
 
+const CODAS = ["", "ㄱ", "ㄲ", "ㄳ", "ㄴ", "ㄵ", "ㄶ", "ㄷ", "ㄹ", "ㄺ", "ㄻ", "ㄼ", "ㄽ", "ㄾ", "ㄿ", "ㅀ", "ㅁ", "ㅂ", "ㅄ", "ㅅ", "ㅆ", "ㅇ", "ㅈ", "ㅊ", "ㅋ", "ㅌ", "ㅍ", "ㅎ"];
+
+// How the final consonant of a Sino-Korean reading maps to the last kana of the first Japanese on'yomi,
+// counted over characters present in both tracks. Share is the empirical odds, not a linguistic claim.
+export function soundRules(characters: SeedCharacterEntry[]) {
+  const counts = new Map<string, Map<string, number>>();
+  for (const { tracks } of characters) {
+    const kr = tracks.find((entry) => entry.track === "kr");
+    const jp = tracks.find((entry) => entry.track === "jp");
+    const syllable = kr?.track === "kr" ? [...kr.reading.trim()].at(-1) : undefined;
+    const on = jp?.track === "jp" ? jp.on?.split("・")[0]?.trim() : undefined;
+    const code = syllable?.codePointAt(0);
+    if (code === undefined || code < 0xac00 || code > 0xd7a3 || !on || on === "-") continue;
+    const coda = CODAS[(code - 0xac00) % 28] || "none";
+    const ending = [...on].at(-1) as string;
+    const endings = counts.get(coda) ?? new Map<string, number>();
+    endings.set(ending, (endings.get(ending) ?? 0) + 1);
+    counts.set(coda, endings);
+  }
+  return [...counts].map(([krCoda, endings]) => {
+    const total = [...endings.values()].reduce((sum, count) => sum + count, 0);
+    return { krCoda, total, jpEndings: [...endings].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([ending, count]) => ({ ending, count, share: Math.round((count / total) * 1000) / 1000 })) };
+  }).sort((a, b) => b.total - a.total || a.krCoda.localeCompare(b.krCoda));
+}
+
+// Commit time (or SOURCE_DATE_EPOCH) keeps the snapshot byte-identical across builds of one commit.
+function generatedAt(): string {
+  const epoch = process.env.SOURCE_DATE_EPOCH;
+  if (epoch && /^\d+$/u.test(epoch)) return new Date(Number(epoch) * 1000).toISOString();
+  try {
+    return new Date(execFileSync("git", ["log", "-1", "--format=%cI"], { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim()).toISOString();
+  } catch {
+    return new Date().toISOString();
+  }
+}
+
 export function exportCjk() {
+  const data = buildCjk();
+  // SHA-256 of the snapshot without this field and generatedAt, so consumers can compare content across builds.
+  const contentHash = createHash("sha256").update(JSON.stringify({ ...data, generatedAt: "" })).digest("hex");
+  return { ...data, contentHash };
+}
+
+function buildCjk() {
   const characters = new Map<string, SeedCharacterEntry>();
   // Seed order is last-file-wins for shared fields; record which file won.
   const fieldSources = new Map<string, string>();
@@ -54,7 +99,7 @@ export function exportCjk() {
   const words = readSeeds("data/words", parseWordSeed).flatMap((document) => document.words);
   return {
     schemaVersion: 1,
-    generatedAt: new Date().toISOString(),
+    generatedAt: generatedAt(),
     licenses: [
       { source: "Unicode Unihan", license: "Unicode-3.0", url: "https://www.unicode.org/license.txt", applies_to: "Sourced character definitions, stroke counts, Mandarin readings and variant mappings" },
       { source: "KANJIDIC2", license: "CC-BY-SA-4.0", url: "https://www.edrdg.org/edrdg/licence.html", applies_to: "Sourced Japanese character dictionary fields" },
@@ -65,7 +110,7 @@ export function exportCjk() {
     ],
     sources: readFileSync("data/SOURCES.md", "utf8"),
     characters: [...characters.values()],
-    graph: { schemaVersion: 1, glyphEdges: [...glyphEdges.values()], sharedCompounds: sharedCompounds(words) },
+    graph: { schemaVersion: 1, glyphEdges: [...glyphEdges.values()], sharedCompounds: sharedCompounds(words), soundRules: soundRules([...characters.values()]) },
     // File whose meaningEn, meaningKo and strokeCount were exported (and seeded) for each key.
     fieldSources: Object.fromEntries(fieldSources),
     words,

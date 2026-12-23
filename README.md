@@ -68,6 +68,14 @@ target keys provide the rest of the graph. Source terms remain listed in
 `licenses` and `sources`. Use the archive from a release tag to match seed
 paths to the corresponding revision.
 
+`graph.soundRules` lists, for each Korean final consonant (`krCoda`), how often the
+first Japanese on'yomi of the same character ends in each kana (`jpEndings`, with
+`count` and `share`). It predicts a Japanese ending from a Korean reading by odds
+alone. Top-level `generatedAt` is the commit time (or `SOURCE_DATE_EPOCH`), and
+`contentHash` is a SHA-256 of the snapshot without `generatedAt`, so builds of one
+commit compare equal. Deploys run the seed with `--prune`, which removes words and
+unit members no longer in the seed JSON (members a learner completed are kept).
+
 To propose a correction, open a pull request against the listed seed file
 with a source link and explain which track and glyph the evidence supports.
 See [the seed data format](data/README.md) for validation rules.

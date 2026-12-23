@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { parseSeed } from "./seed.ts";
-import { exportCjk, sharedCompounds } from "./export-cjk.ts";
+import { exportCjk, sharedCompounds, soundRules } from "./export-cjk.ts";
 
 test("exports a multilingual dataset with resolvable references and source attribution", () => {
   const data = exportCjk();
@@ -88,4 +88,27 @@ test("sharedCompounds groups same-member compounds across tracks", () => {
   assert.deepEqual(shared[0].members, ["勉", "強"]);
   assert.deepEqual(shared[0].tracks.map(({ track }) => track), ["jp", "kr"]);
   assert.ok(exportCjk().graph.sharedCompounds.length > 0);
+});
+
+test("snapshot is reproducible for one commit and carries a content hash", () => {
+  process.env.SOURCE_DATE_EPOCH = "1700000000";
+  try {
+    const first = exportCjk();
+    assert.equal(first.generatedAt, "2023-11-14T22:13:20.000Z");
+    assert.match(first.contentHash, /^[0-9a-f]{64}$/u);
+    assert.equal(JSON.stringify(exportCjk()), JSON.stringify(first));
+  } finally {
+    delete process.env.SOURCE_DATE_EPOCH;
+  }
+});
+
+test("soundRules counts Korean final consonant against the Japanese on'yomi ending", () => {
+  const entry = (key: string, reading: string, on: string) => ({ key, meaningEn: "m", meaningKo: "뜻", variants: {}, strokeCount: null, tracks: [
+    { track: "kr" as const, glyph: key, reading, level: "8급", levelOrd: 1 },
+    { track: "jp" as const, glyph: key, on, kun: null, kanken: "10級", jlpt: "N5", levelOrd: 1 },
+  ] });
+  const rules = soundRules([entry("學", "배울 학", "ガク"), entry("白", "흰 백", "ハク・ビャク"), entry("山", "메 산", "サン"), entry("日", "날 일", "ニチ・ジツ")]);
+  assert.deepEqual(rules.find(({ krCoda }) => krCoda === "ㄱ")?.jpEndings, [{ ending: "ク", count: 2, share: 1 }]);
+  assert.deepEqual(rules.find(({ krCoda }) => krCoda === "ㄴ")?.jpEndings, [{ ending: "ン", count: 1, share: 1 }]);
+  assert.ok(soundRules(exportCjk().characters).some(({ total }) => total > 100));
 });

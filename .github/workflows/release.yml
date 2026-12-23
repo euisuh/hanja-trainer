@@ -103,6 +103,7 @@ jobs:
             "version": "$version",
             "description": "Korean, Japanese and Mandarin character readings and curriculum data",
             "license": "SEE LICENSE IN CJK-SOURCES.md",
+            "engines": { "node": ">=20" },
             "bin": { "hanja-dictionary-mcp": "./scripts/dictionary-mcp.mjs" },
             "exports": { "./cjk-v1.json": "./cjk-v1.json" }
           }

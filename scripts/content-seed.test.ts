@@ -481,8 +481,8 @@ test("compounds are sourced and contain only seeded same-track members", async (
 
   const sqlite = new DatabaseSync(":memory:");
   try {
-    // Deliberately isolate character/word seed SQL from unrelated application migrations.
-    for (const migration of ["0001_init.sql", "0002_fsrs.sql", "0003_sessions.sql", "0010_words.sql", "0015_curriculum_unit_level_ord.sql"]) sqlite.exec(await readFile(`migrations/${migration}`, "utf8"));
+    // Full schema: unit pruning consults curriculum_unit_completion_members.
+    applyMigrations(sqlite);
     for (const path of Object.keys(files)) sqlite.exec(emitSeedSql(parseSeed(JSON.parse(await readFile(path, "utf8")))));
     const sql = documents.map(emitWordSeedSql).join("\n");
     sqlite.exec(sql);
