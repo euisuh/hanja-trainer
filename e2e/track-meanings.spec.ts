@@ -12,6 +12,7 @@ test.beforeEach(() => resetProfile());
 test.afterEach(() => resetProfile());
 
 test("Chinese study and detail views show the Chinese definition", async ({ page }) => {
+  // SAFETY: The curriculum fixture serves API units and character keys.
   const curriculum = await (await page.request.get("/api/curriculum?track=cn")).json() as { units: Array<{ id: number; nodes: Array<{ key: string }> }> };
   const unit = curriculum.units.find((candidate) => candidate.nodes.some(({ key }) => key === "吃"));
   expect(unit).toBeDefined();
@@ -27,5 +28,8 @@ test("Chinese study and detail views show the Chinese definition", async ({ page
   const panel = page.locator(".track-panel").filter({ hasText: "中国" });
   await expect(panel.locator(".track-panel__meaning")).toHaveText("eat");
   await expect(panel.locator(".track-panel__meaning")).toHaveAttribute("lang", "en");
+  await expect(panel.getByRole("link", { name: "글자·읽기 수정 제안" })).toHaveAttribute(
+    "href", "https://github.com/euisuh/hanja-trainer/edit/main/data/characters/cn-hsk1.json",
+  );
   await expect(page.locator(".detail-screen")).not.toContainText("말 더듬을");
 });

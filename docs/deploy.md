@@ -72,7 +72,8 @@ binding names `DB` and `AUDIO`. Before deploying for the first time, require sig
 Use an allow policy limited to the operator. The default config leaves
 `workers.dev` and preview URLs disabled. After the policy covers the Worker,
 enable `workers_dev` in your self-host config or attach an Access-protected custom
-domain. A fresh database starts with a PIN-less administrator.
+domain. A fresh database starts with a PIN-less administrator. Leave
+`REQUIRE_PIN` unset during this Access-protected setup.
 
 ```sh
 npx wrangler d1 migrations apply DB --remote
@@ -86,7 +87,10 @@ If the site is intended for the public, remove the Access policy only after
 setting the PIN and enabling `REQUIRE_PIN` in the public Worker config.
 The production config enables this guard and rate-limits credential endpoints
 per IP. Set the owner PIN through the Access-protected deployment before
-enabling the guard. The production smoke test checks that an anonymous
+enabling the guard. If enabled too early, put the entire Worker behind Access
+and redeploy the setup config to set the PIN. CI and `npm run deploy:prod`
+check the production D1 administrator PIN before deployment. CI checks
+before applying migrations. The production smoke test checks that an anonymous
 `GET /api/profile` returns HTTP 401.
 
 For a native

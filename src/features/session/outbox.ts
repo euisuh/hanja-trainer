@@ -56,7 +56,7 @@ export function createOutbox<Input, Result>(config: OutboxConfig<Input, Result>)
   const entryPrefix = `${storageKey}:entry:`;
   const rejectedPrefix = `${storageKey}:rejected:`;
   const pending = new Map<string, Pending<Input, Result>>();
-  const rejected: RejectedEntry[] = [];
+  const rejected = new Map<string, RejectedEntry>();
   const unpersisted = new Set<string>();
   const suppressedPending = new Map<string, number>();
   const awaitingRemoval = new Set<string>();
@@ -71,7 +71,7 @@ export function createOutbox<Input, Result>(config: OutboxConfig<Input, Result>)
   const lastErrors = new Map<number, string>();
   let activeProfileId: number | null = null;
 
-  const visibleRejected = (profileId: number) => rejected.filter((item) => item.profileId === profileId);
+  const visibleRejected = (profileId: number) => [...rejected.values()].filter((item) => item.profileId === profileId);
   const persistPending = (key: string, item: Pending<Input, Result>) => storeEntry(entryPrefix, encodeURIComponent(key), { profileId: item.profileId, input: item.input });
 
   function removePendingEntry(key: string) {
@@ -80,7 +80,7 @@ export function createOutbox<Input, Result>(config: OutboxConfig<Input, Result>)
   }
 
   function addRejected(item: RejectedEntry, persist = false, key?: string): boolean {
-    if (!rejected.some((existing) => JSON.stringify(existing) === JSON.stringify(item))) rejected.push(item);
+    rejected.set(JSON.stringify(item), item);
     return !persist || storeEntry(rejectedPrefix, key ?? crypto.randomUUID(), item);
   }
 
@@ -326,11 +326,22 @@ export function createOutbox<Input, Result>(config: OutboxConfig<Input, Result>)
       notify();
       return;
     }
-    if (awaitingRemoval.has(key)) return;
+    // A reused key still awaiting deletion refers to the previous submission.
+    if (awaitingRemoval.has(key)) {
+      notify();
+      return;
+    }
     if (config.maxPending !== undefined && !pending.has(key)) {
       const profileEntries = [...pending.entries()].filter(([, item]) => item.profileId === profileId);
-      const oldest = profileEntries[0];
-      if (oldest && profileEntries.length >= config.maxPending) {
+      let oldest: Entry<Input, Result> | undefined;
+      if (profileEntries.length >= config.maxPending) {
+        const timestampOf = config.timestampOf;
+        for (const candidate of profileEntries) {
+          if (inFlightKeys.has(candidate[0])) continue;
+          if (!oldest || (timestampOf && timestampOf(candidate[1].input) < timestampOf(oldest[1].input))) oldest = candidate;
+        }
+      }
+      if (oldest) {
         const [oldestKey, oldestItem] = oldest;
         pending.delete(oldestKey);
         unpersisted.delete(oldestKey);
@@ -383,8 +394,8 @@ export function createOutbox<Input, Result>(config: OutboxConfig<Input, Result>)
 
   function discardRejected(profileId: number) {
     refreshRejected();
-    for (let index = rejected.length - 1; index >= 0; index -= 1) {
-      if (rejected[index].profileId === profileId) rejected.splice(index, 1);
+    for (const [key, item] of rejected) {
+      if (item.profileId === profileId) rejected.delete(key);
     }
     for (const [key, raw] of storedEntries(rejectedPrefix)) {
       if (normalizeRejected(raw).profileId === profileId) removeEntry(rejectedPrefix, key);
@@ -409,7 +420,7 @@ export function createOutbox<Input, Result>(config: OutboxConfig<Input, Result>)
     awaitingRemoval.clear();
     inFlightKeys.clear();
     peerAcknowledgedKeys.clear();
-    rejected.splice(0);
+    rejected.clear();
     removeEntries(entryPrefix);
     removeEntries(rejectedPrefix);
     try { localStorage.removeItem(storageKey); } catch { /* test cleanup */ }
@@ -434,9 +445,7 @@ export function createOutbox<Input, Result>(config: OutboxConfig<Input, Result>)
     if (event.newValue === null && event.oldValue !== null && event.key.startsWith(rejectedPrefix)) {
       let removed: unknown;
       try { removed = JSON.parse(event.oldValue); } catch { removed = event.oldValue; }
-      const match = JSON.stringify(normalizeRejected(removed));
-      const index = rejected.findIndex((item) => JSON.stringify(item) === match);
-      if (index >= 0) rejected.splice(index, 1);
+      rejected.delete(JSON.stringify(normalizeRejected(removed)));
     }
     notify();
   }

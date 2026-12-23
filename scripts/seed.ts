@@ -118,14 +118,17 @@ function seedTrack(value: unknown, path: string, key: string, variants: Partial<
     return { ...base, track: "kr", reading: string(input.reading, `${path}.reading`), level };
   }
   if (kind === "jp") {
-    return {
+    const entry: Extract<SeedTrackEntry, { track: "jp" }> = {
       ...base,
       track: "jp",
-      on: string(input.on, `${path}.on`),
-      kun: string(input.kun, `${path}.kun`),
+      on: input.on === null ? "なし" : string(input.on, `${path}.on`),
+      kun: input.kun === null ? "なし" : string(input.kun, `${path}.kun`),
       kanken: string(input.kanken, `${path}.kanken`),
       jlpt: level,
     };
+    if (input.on === null) entry.onMissing = true;
+    if (input.kun === null) entry.kunMissing = true;
+    return entry;
   }
   return {
     ...base,
@@ -296,7 +299,7 @@ export function emitSeedSql(document: SeedDocument): string {
       const values = itemTrack.track === "kr"
         ? [itemTrack.reading, itemTrack.level, null, null, null, null, null, null, null, null]
         : itemTrack.track === "jp"
-          ? [null, null, itemTrack.on, itemTrack.kun, itemTrack.kanken, itemTrack.jlpt, null, null, null, null]
+          ? [null, null, itemTrack.onMissing ? "-" : itemTrack.on, itemTrack.kunMissing ? "-" : itemTrack.kun, itemTrack.kanken, itemTrack.jlpt, null, null, null, null]
           : [null, null, null, null, null, null, itemTrack.pinyin, itemTrack.meaning, itemTrack.hsk, itemTrack.tier];
       sql.push(`INSERT INTO character_tracks (character_id, track, glyph, kr_reading, kr_level, jp_on, jp_kun, jp_kanken, jp_jlpt, cn_pinyin, cn_meaning, cn_hsk, cn_tier, level_ord) VALUES ((SELECT id FROM characters WHERE key=${quote(item.key)}), ${quote(itemTrack.track)}, ${quote(itemTrack.glyph)}, ${values.map(nullable).join(", ")}, ${itemTrack.levelOrd}) ON CONFLICT(character_id, track) DO UPDATE SET glyph=excluded.glyph, kr_reading=excluded.kr_reading, kr_level=excluded.kr_level, jp_on=excluded.jp_on, jp_kun=excluded.jp_kun, jp_kanken=excluded.jp_kanken, jp_jlpt=excluded.jp_jlpt, cn_pinyin=excluded.cn_pinyin, cn_meaning=excluded.cn_meaning, cn_hsk=excluded.cn_hsk, cn_tier=excluded.cn_tier, level_ord=excluded.level_ord;`);
       for (const example of itemTrack.sentences ?? []) {

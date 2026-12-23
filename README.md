@@ -116,6 +116,9 @@ Keep `CJK-SOURCES.md` with the files when sharing them.
 [Anki text import](https://docs.ankiweb.net/manual/importing/text-files) ·
 [Pleco flashcard import](https://android.pleco.com/manual/240/flash.html)
 
+On a character detail page, **글자·읽기 수정 제안** opens the source seed in
+GitHub for a correction. See [the contribution guide](CONTRIBUTING.md#glyph-and-reading-corrections).
+
 ## Development
 
 Try it locally in about a minute: no Cloudflare account, the placeholder D1 ID is fine for `wrangler dev`. Run the commands below. For remote hosting see [Deploy your own](docs/deploy.md).
@@ -281,7 +284,8 @@ the app. Existing local values win, and entries from older builds are backed
 up at startup. Web builds keep localStorage only. The mirror is asynchronous:
 an abrupt process kill before a write finishes, or a native storage failure,
 can leave only the localStorage copy. Native sign-in tokens are stored separately in app-sandboxed Capacitor
-Preferences and expire within two hours.
+Preferences. PIN sessions expire within two hours. Guest tokens expire after
+seven days of inactivity or 30 days from profile creation, whichever comes first.
 
 ## Checks and build
 

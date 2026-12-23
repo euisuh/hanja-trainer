@@ -1,5 +1,7 @@
 ## What and why
 
+<!-- For character seed changes, add a line in this form: Source: https://… -->
+
 ## Checks
 
 - [ ] `npm run lint && npm run typecheck && npm run lint:colors && npm test`

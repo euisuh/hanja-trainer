@@ -35,7 +35,7 @@
           "track": "jp",
           "glyph": "協",
           "on": "キョウ",
-          "kun": "なし",
+          "kun": null,
           "kanken": "7級",
           "jlpt": "N2",
           "levelOrd": 4
@@ -79,7 +79,7 @@
           "track": "jp",
           "glyph": "区",
           "on": "ク・オウ・コウ",
-          "kun": "なし",
+          "kun": null,
           "kanken": "8級",
           "jlpt": "N2",
           "levelOrd": 4
@@ -183,7 +183,7 @@
           "track": "jp",
           "glyph": "府",
           "on": "フ",
-          "kun": "なし",
+          "kun": null,
           "kanken": "7級",
           "jlpt": "N2",
           "levelOrd": 4
@@ -204,7 +204,7 @@
           "track": "jp",
           "glyph": "査",
           "on": "サ",
-          "kun": "なし",
+          "kun": null,
           "kanken": "6級",
           "jlpt": "N2",
           "levelOrd": 4
@@ -435,7 +435,7 @@
           "track": "jp",
           "glyph": "税",
           "on": "ゼイ",
-          "kun": "なし",
+          "kun": null,
           "kanken": "6級",
           "jlpt": "N2",
           "levelOrd": 4
@@ -583,7 +583,7 @@
           "track": "jp",
           "glyph": "副",
           "on": "フク",
-          "kun": "なし",
+          "kun": null,
           "kanken": "7級",
           "jlpt": "N2",
           "levelOrd": 4
@@ -625,7 +625,7 @@
           "track": "jp",
           "glyph": "輸",
           "on": "ユ・シュ",
-          "kun": "なし",
+          "kun": null,
           "kanken": "6級",
           "jlpt": "N2",
           "levelOrd": 4
@@ -687,7 +687,7 @@
           "track": "jp",
           "glyph": "農",
           "on": "ノウ",
-          "kun": "なし",
+          "kun": null,
           "kanken": "8級",
           "jlpt": "N2",
           "levelOrd": 4
@@ -771,7 +771,7 @@
           "track": "jp",
           "glyph": "域",
           "on": "イキ",
-          "kun": "なし",
+          "kun": null,
           "kanken": "5級",
           "jlpt": "N2",
           "levelOrd": 4
@@ -1043,7 +1043,7 @@
           "track": "jp",
           "glyph": "個",
           "on": "コ・カ",
-          "kun": "なし",
+          "kun": null,
           "kanken": "6級",
           "jlpt": "N2",
           "levelOrd": 4
@@ -1087,7 +1087,7 @@
           "track": "jp",
           "glyph": "課",
           "on": "カ",
-          "kun": "なし",
+          "kun": null,
           "kanken": "7級",
           "jlpt": "N2",
           "levelOrd": 4
@@ -1315,7 +1315,7 @@
           "track": "jp",
           "glyph": "史",
           "on": "シ",
-          "kun": "なし",
+          "kun": null,
           "kanken": "7級",
           "jlpt": "N2",
           "levelOrd": 4
@@ -1630,7 +1630,7 @@
           "track": "jp",
           "glyph": "材",
           "on": "ザイ",
-          "kun": "なし",
+          "kun": null,
           "kanken": "7級",
           "jlpt": "N2",
           "levelOrd": 4
@@ -1670,7 +1670,7 @@
           "track": "jp",
           "glyph": "央",
           "on": "オウ",
-          "kun": "なし",
+          "kun": null,
           "kanken": "8級",
           "jlpt": "N2",
           "levelOrd": 4
@@ -1691,7 +1691,7 @@
           "track": "jp",
           "glyph": "券",
           "on": "ケン",
-          "kun": "なし",
+          "kun": null,
           "kanken": "6級",
           "jlpt": "N2",
           "levelOrd": 4
@@ -1813,7 +1813,7 @@
           "track": "jp",
           "glyph": "療",
           "on": "リョウ",
-          "kun": "なし",
+          "kun": null,
           "kanken": "未指定",
           "jlpt": "N2",
           "levelOrd": 4
@@ -1896,7 +1896,7 @@
           "track": "jp",
           "glyph": "介",
           "on": "カイ",
-          "kun": "なし",
+          "kun": null,
           "kanken": "未指定",
           "jlpt": "N2",
           "levelOrd": 4
@@ -1938,7 +1938,7 @@
           "track": "jp",
           "glyph": "販",
           "on": "ハン",
-          "kun": "なし",
+          "kun": null,
           "kanken": "未指定",
           "jlpt": "N2",
           "levelOrd": 4
@@ -1959,7 +1959,7 @@
           "track": "jp",
           "glyph": "歴",
           "on": "レキ・レッキ",
-          "kun": "なし",
+          "kun": null,
           "kanken": "7級",
           "jlpt": "N2",
           "levelOrd": 4
@@ -2021,7 +2021,7 @@
           "track": "jp",
           "glyph": "般",
           "on": "ハン",
-          "kun": "なし",
+          "kun": null,
           "kanken": "未指定",
           "jlpt": "N2",
           "levelOrd": 4
@@ -2041,7 +2041,7 @@
           "track": "jp",
           "glyph": "貿",
           "on": "ボウ",
-          "kun": "なし",
+          "kun": null,
           "kanken": "6級",
           "jlpt": "N2",
           "levelOrd": 4
@@ -2063,7 +2063,7 @@
           "track": "jp",
           "glyph": "講",
           "on": "コウ",
-          "kun": "なし",
+          "kun": null,
           "kanken": "6級",
           "jlpt": "N2",
           "levelOrd": 4
@@ -2146,7 +2146,7 @@
           "track": "jp",
           "glyph": "劇",
           "on": "ゲキ",
-          "kun": "なし",
+          "kun": null,
           "kanken": "5級",
           "jlpt": "N2",
           "levelOrd": 4
@@ -2189,7 +2189,7 @@
           "track": "jp",
           "glyph": "航",
           "on": "コウ",
-          "kun": "なし",
+          "kun": null,
           "kanken": "7級",
           "jlpt": "N2",
           "levelOrd": 4
@@ -2253,7 +2253,7 @@
           "track": "jp",
           "glyph": "禁",
           "on": "キン",
-          "kun": "なし",
+          "kun": null,
           "kanken": "6級",
           "jlpt": "N2",
           "levelOrd": 4
@@ -2506,7 +2506,7 @@
           "track": "jp",
           "glyph": "倍",
           "on": "バイ",
-          "kun": "なし",
+          "kun": null,
           "kanken": "8級",
           "jlpt": "N2",
           "levelOrd": 4
@@ -2548,7 +2548,7 @@
           "track": "jp",
           "glyph": "億",
           "on": "オク",
-          "kun": "なし",
+          "kun": null,
           "kanken": "7級",
           "jlpt": "N2",
           "levelOrd": 4
@@ -2610,7 +2610,7 @@
           "track": "jp",
           "glyph": "署",
           "on": "ショ",
-          "kun": "なし",
+          "kun": null,
           "kanken": "5級",
           "jlpt": "N2",
           "levelOrd": 4
@@ -3071,7 +3071,7 @@
           "track": "jp",
           "glyph": "順",
           "on": "ジュン",
-          "kun": "なし",
+          "kun": null,
           "kanken": "7級",
           "jlpt": "N2",
           "levelOrd": 4
@@ -3156,7 +3156,7 @@
           "track": "jp",
           "glyph": "了",
           "on": "リョウ",
-          "kun": "なし",
+          "kun": null,
           "kanken": "未指定",
           "jlpt": "N2",
           "levelOrd": 4
@@ -3242,7 +3242,7 @@
           "track": "jp",
           "glyph": "層",
           "on": "ソウ",
-          "kun": "なし",
+          "kun": null,
           "kanken": "5級",
           "jlpt": "N2",
           "levelOrd": 4
@@ -3262,7 +3262,7 @@
           "track": "jp",
           "glyph": "版",
           "on": "ハン",
-          "kun": "なし",
+          "kun": null,
           "kanken": "6級",
           "jlpt": "N2",
           "levelOrd": 4
@@ -3283,7 +3283,7 @@
           "track": "jp",
           "glyph": "令",
           "on": "レイ",
-          "kun": "なし",
+          "kun": null,
           "kanken": "7級",
           "jlpt": "N2",
           "levelOrd": 4
@@ -3429,7 +3429,7 @@
           "track": "jp",
           "glyph": "績",
           "on": "セキ",
-          "kun": "なし",
+          "kun": null,
           "kanken": "6級",
           "jlpt": "N2",
           "levelOrd": 4
@@ -3596,7 +3596,7 @@
           "track": "jp",
           "glyph": "季",
           "on": "キ",
-          "kun": "なし",
+          "kun": null,
           "kanken": "7級",
           "jlpt": "N2",
           "levelOrd": 4
@@ -3680,7 +3680,7 @@
           "track": "jp",
           "glyph": "誌",
           "on": "シ",
-          "kun": "なし",
+          "kun": null,
           "kanken": "5級",
           "jlpt": "N2",
           "levelOrd": 4
@@ -3721,7 +3721,7 @@
           "track": "jp",
           "glyph": "刊",
           "on": "カン",
-          "kun": "なし",
+          "kun": null,
           "kanken": "6級",
           "jlpt": "N2",
           "levelOrd": 4
@@ -3742,7 +3742,7 @@
           "track": "jp",
           "glyph": "像",
           "on": "ゾウ",
-          "kun": "なし",
+          "kun": null,
           "kanken": "6級",
           "jlpt": "N2",
           "levelOrd": 4
@@ -3867,7 +3867,7 @@
           "track": "jp",
           "glyph": "宇",
           "on": "ウ",
-          "kun": "なし",
+          "kun": null,
           "kanken": "5級",
           "jlpt": "N2",
           "levelOrd": 4
@@ -3888,7 +3888,7 @@
           "track": "jp",
           "glyph": "巨",
           "on": "キョ",
-          "kun": "なし",
+          "kun": null,
           "kanken": "未指定",
           "jlpt": "N2",
           "levelOrd": 4
@@ -3992,7 +3992,7 @@
           "track": "jp",
           "glyph": "籍",
           "on": "セキ",
-          "kun": "なし",
+          "kun": null,
           "kanken": "未指定",
           "jlpt": "N2",
           "levelOrd": 4
@@ -4032,7 +4032,7 @@
           "track": "jp",
           "glyph": "枚",
           "on": "マイ・バイ",
-          "kun": "なし",
+          "kun": null,
           "kanken": "5級",
           "jlpt": "N2",
           "levelOrd": 4
@@ -4053,7 +4053,7 @@
           "track": "jp",
           "glyph": "複",
           "on": "フク",
-          "kun": "なし",
+          "kun": null,
           "kanken": "6級",
           "jlpt": "N2",
           "levelOrd": 4
@@ -4075,7 +4075,7 @@
           "track": "jp",
           "glyph": "郵",
           "on": "ユウ",
-          "kun": "なし",
+          "kun": null,
           "kanken": "5級",
           "jlpt": "N2",
           "levelOrd": 4
@@ -4324,7 +4324,7 @@
           "track": "jp",
           "glyph": "駐",
           "on": "チュウ",
-          "kun": "なし",
+          "kun": null,
           "kanken": "未指定",
           "jlpt": "N2",
           "levelOrd": 4
@@ -4366,7 +4366,7 @@
           "track": "jp",
           "glyph": "紹",
           "on": "ショウ",
-          "kun": "なし",
+          "kun": null,
           "kanken": "未指定",
           "jlpt": "N2",
           "levelOrd": 4
@@ -4490,7 +4490,7 @@
           "track": "jp",
           "glyph": "章",
           "on": "ショウ",
-          "kun": "なし",
+          "kun": null,
           "kanken": "8級",
           "jlpt": "N2",
           "levelOrd": 4
@@ -4531,7 +4531,7 @@
           "track": "jp",
           "glyph": "律",
           "on": "リツ・リチ・レツ",
-          "kun": "なし",
+          "kun": null,
           "kanken": "5級",
           "jlpt": "N2",
           "levelOrd": 4
@@ -4633,7 +4633,7 @@
           "track": "jp",
           "glyph": "秒",
           "on": "ビョウ",
-          "kun": "なし",
+          "kun": null,
           "kanken": "8級",
           "jlpt": "N2",
           "levelOrd": 4
@@ -4735,7 +4735,7 @@
           "track": "jp",
           "glyph": "純",
           "on": "ジュン",
-          "kun": "なし",
+          "kun": null,
           "kanken": "5級",
           "jlpt": "N2",
           "levelOrd": 4
@@ -4755,7 +4755,7 @@
           "track": "jp",
           "glyph": "翌",
           "on": "ヨク",
-          "kun": "なし",
+          "kun": null,
           "kanken": "5級",
           "jlpt": "N2",
           "levelOrd": 4
@@ -5170,7 +5170,7 @@
           "track": "jp",
           "glyph": "封",
           "on": "フウ・ホウ",
-          "kun": "なし",
+          "kun": null,
           "kanken": "未指定",
           "jlpt": "N2",
           "levelOrd": 4
@@ -5479,7 +5479,7 @@
           "track": "jp",
           "glyph": "液",
           "on": "エキ",
-          "kun": "なし",
+          "kun": null,
           "kanken": "6級",
           "jlpt": "N2",
           "levelOrd": 4
@@ -5666,7 +5666,7 @@
           "track": "jp",
           "glyph": "臣",
           "on": "シン・ジン",
-          "kun": "なし",
+          "kun": null,
           "kanken": "7級",
           "jlpt": "N2",
           "levelOrd": 4
@@ -5912,7 +5912,7 @@
           "track": "jp",
           "glyph": "郊",
           "on": "コウ",
-          "kun": "なし",
+          "kun": null,
           "kanken": "未指定",
           "jlpt": "N2",
           "levelOrd": 4
@@ -6426,7 +6426,7 @@
           "track": "jp",
           "glyph": "毒",
           "on": "ドク",
-          "kun": "なし",
+          "kun": null,
           "kanken": "7級",
           "jlpt": "N2",
           "levelOrd": 4
@@ -6529,7 +6529,7 @@
           "track": "jp",
           "glyph": "棒",
           "on": "ボウ",
-          "kun": "なし",
+          "kun": null,
           "kanken": "5級",
           "jlpt": "N2",
           "levelOrd": 4
@@ -6793,7 +6793,7 @@
           "track": "jp",
           "glyph": "隻",
           "on": "セキ",
-          "kun": "なし",
+          "kun": null,
           "kanken": "未指定",
           "jlpt": "N2",
           "levelOrd": 4
@@ -7036,7 +7036,7 @@
           "track": "jp",
           "glyph": "姓",
           "on": "セイ・ショウ",
-          "kun": "なし",
+          "kun": null,
           "kanken": "未指定",
           "jlpt": "N2",
           "levelOrd": 4
@@ -7138,7 +7138,7 @@
           "track": "jp",
           "glyph": "胃",
           "on": "イ",
-          "kun": "なし",
+          "kun": null,
           "kanken": "7級",
           "jlpt": "N2",
           "levelOrd": 4
@@ -7239,7 +7239,7 @@
           "track": "jp",
           "glyph": "塔",
           "on": "トウ",
-          "kun": "なし",
+          "kun": null,
           "kanken": "未指定",
           "jlpt": "N2",
           "levelOrd": 4
@@ -7300,7 +7300,7 @@
           "track": "jp",
           "glyph": "菓",
           "on": "カ",
-          "kun": "なし",
+          "kun": null,
           "kanken": "未指定",
           "jlpt": "N2",
           "levelOrd": 4
@@ -7420,7 +7420,7 @@
           "track": "jp",
           "glyph": "符",
           "on": "フ",
-          "kun": "なし",
+          "kun": null,
           "kanken": "未指定",
           "jlpt": "N2",
           "levelOrd": 4
@@ -7520,7 +7520,7 @@
           "track": "jp",
           "glyph": "畜",
           "on": "チク",
-          "kun": "なし",
+          "kun": null,
           "kanken": "未指定",
           "jlpt": "N2",
           "levelOrd": 4

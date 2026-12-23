@@ -37,3 +37,13 @@ npm run e2e                     # when UI or API behavior changes
 ## Security
 
 Do not open public issues for vulnerabilities; see `SECURITY.md`.
+
+### Glyph and reading corrections
+
+Open a character detail page and select **글자·읽기 수정 제안** under the
+affected track. GitHub opens the seed file used for that character and track.
+Find the character by its canonical `key`, edit the affected field, and use
+**Propose changes** to create the pull request. Add a line in the form
+`Source: https://…` with a reference supporting the correction. CI requires
+this line on character seed changes and validates the seed with `parseSeed`.
+[GitHub’s file editing guide](https://docs.github.com/en/repositories/working-with-files/managing-files/editing-files)

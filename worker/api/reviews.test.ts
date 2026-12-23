@@ -184,6 +184,17 @@ describe("review and session API", () => {
     expect(await response.json()).toMatchObject({ characters: expect.arrayContaining([expect.objectContaining({ key: "籍" })]) });
   });
 
+  it("removes the old missing-reading marker from search while preserving 梨", async () => {
+    const { sqlite, env } = setup(); databases.push(sqlite);
+    sqlite.exec(emitSeedSql(parseSeed(JSON.parse(readFileSync("data/characters/jp-jlpt-n1.json", "utf8")) as unknown)));
+    sqlite.exec(`UPDATE character_tracks SET jp_kun = 'なし' WHERE track = 'jp' AND glyph = '一';`);
+    sqlite.exec(readFileSync("migrations/0037_explicit_missing_japanese_readings.sql", "utf8"));
+    const response = await routeApiRequest(new Request("https://test/api/v1/search?reading=なし"), env);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ characters: [{ key: "梨" }] });
+    expect(sqlite.prepare("SELECT jp_kun FROM character_tracks WHERE track = 'jp' AND glyph = '一'").get()).toEqual({ jp_kun: "-" });
+  });
+
   it("searches kana readings and lists attributed compounds without a profile", async () => {
     const { sqlite, env } = setup(); databases.push(sqlite);
     sqlite.exec(`

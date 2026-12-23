@@ -88,6 +88,18 @@ describe("cross-site API writes", () => {
     expect((await routeApiRequest(request("/api/profile", "GET", { cookie: cookie(guest) }), env)).status).toBe(200);
   });
 
+  it("bootstraps the owner under Access before enabling the production PIN requirement", async () => {
+    const fixture = setup(); databases.push(fixture.sqlite);
+    const production = { ...fixture.env, REQUIRE_PIN: "true", ALLOW_PROFILE_LIST: "false" };
+    const setupPin = () => jsonRequest("/api/pin", "POST", { pin: "1234" }, { "x-hanja-profile-id": "1" });
+    expect((await routeApiRequest(setupPin(), production)).status).toBe(401);
+    // The operator deploys the setup config behind Access, then re-enables the public guard.
+    expect((await routeApiRequest(setupPin(), fixture.env)).status).toBe(200);
+    const unlock = await routeApiRequest(jsonRequest("/api/pin/unlock", "POST", { profileId: 1, pin: "1234" }), production);
+    expect(unlock.status).toBe(200);
+    expect((await routeApiRequest(request("/api/profile", "GET", { cookie: cookie(unlock) }), production)).status).toBe(200);
+  });
+
   it("rate-limits by endpoint and IP before parsing credentials", async () => {
     const fixture = setup(); databases.push(fixture.sqlite);
     const keys: string[] = [];

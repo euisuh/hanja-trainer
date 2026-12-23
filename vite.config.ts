@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
-import { exportCjk } from "./scripts/export-cjk";
+import { exportCjk } from "./scripts/export-cjk.ts";
 
 export default defineConfig(({ mode }) => {
   if (mode === "mobile" && !process.env.VITE_API_ORIGIN) {
@@ -13,7 +13,17 @@ export default defineConfig(({ mode }) => {
       react(),
       {
         name: "export-cjk-dataset",
-        apply: "build",
+        resolveId(id) {
+          if (id === "virtual:character-sources") return "\0virtual:character-sources";
+        },
+        load(id) {
+          if (id !== "\0virtual:character-sources") return;
+          this.addWatchFile("data/characters");
+          const sources = Object.fromEntries(exportCjk().graph.glyphEdges.map((edge) => [
+            `${edge.characterKey}:${edge.track}`, edge.sourceFile,
+          ]));
+          return `export default ${JSON.stringify(sources)};`;
+        },
         generateBundle() {
           if (process.env.VITE_API_ORIGIN) return;
           this.emitFile({ type: "asset", fileName: "datasets/cjk-v1.json", source: JSON.stringify(exportCjk()) });

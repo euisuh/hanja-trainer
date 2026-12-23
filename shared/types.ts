@@ -262,7 +262,7 @@ type SeedTrack<T extends TrackEntry> = Omit<T, "characterId"> & {
 
 export type SeedTrackEntry =
   | SeedTrack<KrTrackEntry>
-  | SeedTrack<JpTrackEntry>
+  | (SeedTrack<JpTrackEntry> & { onMissing?: true; kunMissing?: true })
   | SeedTrack<CnTrackEntry>;
 
 export interface SeedCharacterEntry {

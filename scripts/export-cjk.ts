@@ -16,7 +16,12 @@ export function exportCjk() {
     const document = parseSeed(JSON.parse(readFileSync(sourceFile, "utf8")));
     for (const character of document.characters) {
       for (const { track, glyph } of character.tracks) {
-        glyphEdges.set(`${character.key}:${track}`, { characterKey: character.key, track, glyph, sourceFile });
+        const key = `${character.key}:${track}`;
+        const previous = glyphEdges.get(key);
+        if (previous && previous.glyph !== glyph) {
+          throw new Error(`Conflicting glyphs for ${key} in ${previous.sourceFile} and ${sourceFile}`);
+        }
+        glyphEdges.set(key, { characterKey: character.key, track, glyph, sourceFile });
       }
       const previous = characters.get(character.key);
       if (previous) {

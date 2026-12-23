@@ -112,7 +112,7 @@ function toTrack(row: DistractorRow): TrackEntry {
       ...base,
       track: "jp",
       on: required(row.jp_on, "jp_on"),
-      kun: required(row.jp_kun, "jp_kun"),
+      kun: row.jp_kun === "-" ? "なし" : required(row.jp_kun, "jp_kun"),
       kanken: required(row.jp_kanken, "jp_kanken"),
       jlpt: required(row.jp_jlpt, "jp_jlpt"),
     };
@@ -127,10 +127,12 @@ function toTrack(row: DistractorRow): TrackEntry {
   };
 }
 
+/* oxlint-disable anti-slop/no-runtime-typeof, anti-slop/no-unsafe-dictionary-type -- Validate JSON field types at the database read boundary. */
 function parseVariants(json: string): Partial<Record<Track, string>> {
   const parsed: unknown = JSON.parse(json);
   if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) throw new Error("Database row has invalid variants");
 
+  // SAFETY: The preceding guard verifies that parsed is a non-array object.
   const record = parsed as Record<string, unknown>;
   const variants: Partial<Record<Track, string>> = {};
   for (const track of TRACKS) {
@@ -138,6 +140,7 @@ function parseVariants(json: string): Partial<Record<Track, string>> {
   }
   return variants;
 }
+/* oxlint-enable anti-slop/no-runtime-typeof, anti-slop/no-unsafe-dictionary-type */
 
 function hydrate(rows: CharacterRow[]): CharacterEntry[] {
   const entries = new Map<number, CharacterEntry>();
