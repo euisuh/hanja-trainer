@@ -25,7 +25,7 @@ import type { PublicProfile } from "../../shared/api";
 
 // Set ALLOW_PROFILE_LIST="true" (wrangler `vars` or `--var`) to list every real
 // profile to anonymous callers, as before demo mode. Default: hidden.
-type ApiEnv = Env & { ALLOW_PROFILE_LIST?: string; REQUIRE_PIN?: string; PIN_LIMIT?: RateLimit };
+type ApiEnv = Env & { ALLOW_PROFILE_LIST?: string; REQUIRE_PIN?: string; PIN_LIMIT?: RateLimit; DISABLE_PIN_LIMIT?: string };
 const REDACTED_ADMIN_NAME = "관리자";
 
 // A browser sets exactly one of these on every request it makes. `curl`, the
@@ -490,7 +490,7 @@ async function handleApiRequest(request: Request, env: ApiEnv, now: number, nati
       const locked = Boolean(record.pin_locked_until && record.pin_locked_until > now);
       return Response.json({ enabled: Boolean(record.pin_hash), locked, lockedUntil: locked ? record.pin_locked_until : null });
     }
-    if (request.method === "POST" && (pathname === "/api/pin/unlock" || pathname === "/api/pin/recover") && env.PIN_LIMIT) {
+    if (request.method === "POST" && (pathname === "/api/pin/unlock" || pathname === "/api/pin/recover") && env.PIN_LIMIT && env.DISABLE_PIN_LIMIT !== "true") {
       const ip = request.headers.get("cf-connecting-ip") ?? "unknown";
       if (!(await env.PIN_LIMIT.limit({ key: `${pathname}:${ip}` })).success) {
         return error(429, "rate_limited", "Too many credential requests", 60);
