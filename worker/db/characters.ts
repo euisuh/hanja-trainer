@@ -242,12 +242,13 @@ export async function listByTrackLevel(db: D1Database, track: Track, levelOrd: n
   return hydrate(result.results);
 }
 
+// Option-pool entries only: key, meanings and tracks are real; variants, strokeCount, createdAt and sentences are placeholders.
 export async function listForTracks(db: D1Database, tracks: Track[]): Promise<CharacterEntry[]> {
   if (tracks.length === 0) return [];
   // Keep the option index independent of sentence fan-out and full detail columns.
   // Its order matches the first curriculum occurrence of each character.
   const result = await db.prepare(`
-    SELECT selected.*, c.key, c.meaning_ko AS meaningKo
+    SELECT selected.*, c.key, c.meaning_ko AS meaningKo, c.meaning_en AS meaningEn
     FROM (
       SELECT ct.character_id, ct.track, ct.glyph, ct.level_ord, ct.kr_reading, ct.kr_level,
         ct.jp_on, ct.jp_kun, ct.jp_kanken, ct.jp_jlpt, ct.cn_pinyin, ct.cn_meaning, ct.cn_hsk, ct.cn_tier,
@@ -262,14 +263,14 @@ export async function listForTracks(db: D1Database, tracks: Track[]): Promise<Ch
     WHERE occurrence = 1
     ORDER BY level_ord, unit_ord IS NULL, unit_ord, member_ord, c.key,
       CASE track WHEN 'kr' THEN 1 WHEN 'jp' THEN 2 ELSE 3 END
-  `).bind(JSON.stringify(tracks)).all<DistractorRow & { key: string; meaningKo: string }>();
+  `).bind(JSON.stringify(tracks)).all<DistractorRow & { key: string; meaningKo: string; meaningEn: string }>();
   const entries = new Map<number, CharacterEntry>();
   for (const row of result.results) {
     const id = row.character_id;
     const track = toTrack(row);
     const character = entries.get(id);
     if (character) character.tracks.push(track);
-    else entries.set(id, { id, key: row.key, meaningKo: row.meaningKo, meaningEn: "", variants: {}, strokeCount: null, createdAt: 0, tracks: [track], sentences: [] });
+    else entries.set(id, { id, key: row.key, meaningKo: row.meaningKo, meaningEn: row.meaningEn, variants: {}, strokeCount: null, createdAt: 0, tracks: [track], sentences: [] });
   }
   return [...entries.values()];
 }

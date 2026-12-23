@@ -2,8 +2,8 @@ name: Correction sources
 
 on:
   pull_request:
-    types: [opened, edited, synchronize, reopened]
-    paths: [data/characters/**]
+    types: [opened, edited, synchronize, reopened, labeled, unlabeled]
+    paths: [data/characters/**, scripts/generate-*.mjs]
 
 permissions:
   contents: read

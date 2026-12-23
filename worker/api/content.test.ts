@@ -730,6 +730,19 @@ describe("content API", () => {
     expect(hydratedIds).toEqual([[...new Set(result.cards.map(({ characterKey }) => idFor.get(characterKey)?.id))]]);
   });
 
+  it("keeps every track on compare cards when only some tracks are enabled", async () => {
+    const fixture = setupSeeds(["data/characters/kr-8geup.json", ...JP_FILES, ...CN_FILES]); databases.push(fixture.sqlite);
+    const shared = fixture.sqlite.prepare(`SELECT character_id FROM character_tracks GROUP BY character_id HAVING COUNT(*) = 3 LIMIT 12`).all() as Array<{ character_id: number }>;
+    expect(shared.length).toBeGreaterThan(0);
+    const now = Date.now();
+    const insert = fixture.sqlite.prepare(`INSERT INTO review_states (character_id, track, stability, difficulty, elapsed_days, scheduled_days, learning_steps, reps, lapses, state, last_review, due, correct_count, total_count) VALUES (?, 'kr', 8, 5, 1, 2, 0, 2, 0, 2, ?, ?, 2, 2)`);
+    for (const { character_id } of shared) insert.run(character_id, now - 86_400_000, now - 172_800_000);
+    const session = await startSession(fixture.env.DB, 1, { mode: "lesson", tracks: ["kr", "jp"], limit: 20 }, "compare-tracks");
+    const compare = session.cards.filter((card) => card.kind === "compare");
+    expect(compare.length).toBeGreaterThan(0);
+    for (const card of compare) expect(Object.keys(card.compare ?? {}).sort()).toEqual(["cn", "jp", "kr"]);
+  });
+
   it("preserves 梨's kun and tests 峠 without generating an on-reading answer", async () => {
     const fixture = setupSeeds(JP_FILES); databases.push(fixture.sqlite);
     const corpus = await listForTracks(fixture.env.DB, ["jp"]);

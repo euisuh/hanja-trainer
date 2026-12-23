@@ -131,7 +131,7 @@ async function sessionCards(db: D1Database, queue: ReturnType<typeof buildQueue>
   const selected = new Map((await listSessionCharacters(db, [...ids])).map((character) => [character.id, character]));
   return queue.map((item) => {
     const character = selected.get(item.character.id);
-    return toCard(character ? { ...item, character: { ...item.character, sentences: character.sentences } } : item);
+    return toCard(character ? { ...item, character: { ...item.character, tracks: character.tracks, sentences: character.sentences } } : item);
   });
 }
 
