@@ -13,25 +13,24 @@ function d1(sqlite: DatabaseSync): D1Database {
     prepare(query: string) {
       let values: SQLInputValue[] = [];
       const prepared = {
-        bind(...next: unknown[]) {
-          values = next.map((value) => {
-            if (typeof value === "string" || typeof value === "number" || typeof value === "bigint" || value === null) return value;
-            throw new Error(`Unsupported test binding: ${String(value)}`);
-          });
+        bind(...next: SQLInputValue[]) {
+          values = next;
           return prepared;
         },
         async all<T>() {
+          // SAFETY: The test queries select the columns declared by their callers.
           return { results: sqlite.prepare(query).all(...values) as T[] };
         },
       };
       return prepared;
     },
   };
+  // SAFETY: The character queries exercised here use only prepare, bind, and all.
   return adapter as D1Database;
 }
 
-function comparableTrack(track: SeedTrackEntry): Record<string, unknown> {
-  const fields: Record<string, unknown> = { ...track };
+function comparableTrack(track: SeedTrackEntry & { characterId?: number }) {
+  const fields = { ...track };
   delete fields.sentences;
   delete fields.characterId;
   return fields;
@@ -43,7 +42,7 @@ test("production migrations apply in filename order", () => {
     const names = applyMigrations(sqlite);
     assert.ok(names.length > 0);
     assert.deepEqual(names, [...names].sort());
-    assert.equal((sqlite.prepare("PRAGMA integrity_check").get() as { integrity_check: string }).integrity_check, "ok");
+    assert.equal(sqlite.prepare("PRAGMA integrity_check").get()?.integrity_check, "ok");
   } finally {
     sqlite.close();
   }
@@ -148,7 +147,7 @@ test("seed validation, round-trip, idempotency, and queries", async () => {
       }],
     };
     sqlite.exec(emitSeedSql(oneTrack));
-    assert.equal((sqlite.prepare("SELECT level_ord FROM curriculum_units WHERE track = 'kr' AND level = '3급'").get() as { level_ord: number }).level_ord, 11);
+    assert.equal(sqlite.prepare("SELECT level_ord FROM curriculum_units WHERE track = 'kr' AND level = '3급'").get()?.level_ord, 11);
     assert.equal((await getCharacter(db, "只"))?.tracks.length, 1);
     assert.deepEqual((await listByUnit(db, 1)).map((entry) => entry.key), ["只"]);
   } finally {
@@ -235,7 +234,7 @@ test("prune drops removed words and unit members but keeps completed ones", () =
     sqlite.exec(emitSeedSql(characters([["一", "二", "三"]])));
     sqlite.exec("INSERT INTO curriculum_unit_completion_members (unit_id, character_id, completed_at) SELECT m.unit_id, c.id, 1 FROM curriculum_unit_members m JOIN characters c ON c.id=m.character_id WHERE c.key='三'");
     sqlite.exec(emitSeedSql(characters([["一"]])));
-    const members = () => (sqlite.prepare("SELECT c.key FROM curriculum_unit_members m JOIN characters c ON c.id=m.character_id ORDER BY c.key").all() as { key: string }[]).map(({ key }) => key);
+    const members = () => sqlite.prepare("SELECT c.key FROM curriculum_unit_members m JOIN characters c ON c.id=m.character_id ORDER BY c.key").all().map(({ key }) => key);
     assert.deepEqual(members(), ["一", "三"]); // 二 pruned; 三 kept because a learner completed it
 
     const word = (glyph: string) => ({ track: "kr", glyph, reading: "가나", level: "8급", levelOrd: 1, sourceUrl: "https://ko.wiktionary.org/w/index.php?title=x&oldid=1", members: ["一", "二"] });
@@ -243,8 +242,8 @@ test("prune drops removed words and unit members but keeps completed ones", () =
     const one = parseWordSeed({ words: [word("一二")] });
     sqlite.exec(emitWordSeedSql(both));
     sqlite.exec(emitWordSeedSql(one) + emitWordPruneSql([one]));
-    assert.deepEqual((sqlite.prepare("SELECT glyph FROM words").all() as { glyph: string }[]).map(({ glyph }) => glyph), ["一二"]);
-    assert.equal((sqlite.prepare("SELECT COUNT(*) AS n FROM word_members").get() as { n: number }).n, 2);
+    assert.deepEqual(sqlite.prepare("SELECT glyph FROM words").all().map(({ glyph }) => glyph), ["一二"]);
+    assert.equal(sqlite.prepare("SELECT COUNT(*) AS n FROM word_members").get()?.n, 2);
   } finally {
     sqlite.close();
   }

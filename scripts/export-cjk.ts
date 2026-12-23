@@ -39,6 +39,7 @@ export function soundRules(characters: SeedCharacterEntry[]) {
     const code = syllable?.codePointAt(0);
     if (code === undefined || code < 0xac00 || code > 0xd7a3 || !on || on === "-") continue;
     const coda = CODAS[(code - 0xac00) % 28] || "none";
+    // SAFETY: The guard above requires a nonempty reading.
     const ending = [...on].at(-1) as string;
     const endings = counts.get(coda) ?? new Map<string, number>();
     endings.set(ending, (endings.get(ending) ?? 0) + 1);
