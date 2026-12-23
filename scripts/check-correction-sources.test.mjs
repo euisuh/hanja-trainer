@@ -42,5 +42,5 @@ test("Source URL passes, including trailing text", () => {
   assert.equal(run({ body: "Source: https://example.com/x" }), true);
   assert.equal(run({ body: "Source: https://example.com/x (KANJIDIC2)" }), true);
 });
-test("generator in the diff exempts the check", () => assert.equal(run({ extra: "scripts/generate-jp-jlpt.mjs" }), true));
+test("generator in the diff does not exempt the check", () => assert.equal(run({ extra: "scripts/generate-jp-jlpt.mjs" }), false));
 test("generated-data label exempts the check", () => assert.equal(run({ labels: ["generated-data"] }), true));

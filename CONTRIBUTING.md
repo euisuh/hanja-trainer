@@ -46,4 +46,7 @@ Find the character by its canonical `key`, edit the affected field, and use
 **Propose changes** to create the pull request. Add a line in the form
 `Source: https://…` with a reference supporting the correction. CI requires
 this line on character seed changes and validates the seed with `parseSeed`.
+Changing a `scripts/generate-*.mjs` file does not waive the line; only a maintainer-applied
+`generated-data` label does. Shared fields (`meaningEn`, `meaningKo`, `strokeCount`) take
+their value from the last seed file containing the key; see `data/README.md`.
 [GitHub’s file editing guide](https://docs.github.com/en/repositories/working-with-files/managing-files/editing-files)

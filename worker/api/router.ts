@@ -413,11 +413,12 @@ async function handleApiRequest(request: Request, env: ApiEnv, now: number, nati
     }
     const { pathname } = url;
     const headers = { "access-control-allow-origin": "*", "cache-control": "public, max-age=300" };
+    const errorHeaders = { "access-control-allow-origin": "*", "cache-control": "no-store" };
     if (request.method === "GET" && pathname === "/api/v1/search") {
       const raw = url.searchParams.get("reading")?.trim() ?? "";
       const reading = normalizeReading(raw);
       if (!reading || raw.length > 80 || reading.length > 80 || reading.includes("・")) {
-        return Response.json({ error: "invalid_reading" }, { status: 400, headers: { "access-control-allow-origin": "*" } });
+        return Response.json({ error: "invalid_reading" }, { status: 400, headers: errorHeaders });
       }
       const query = new URLSearchParams({ reading });
       return cacheDictionaryResponse(`${url.origin}${pathname}?${query}`, request, env, alreadyLimited, ctx,
@@ -428,7 +429,7 @@ async function handleApiRequest(request: Request, env: ApiEnv, now: number, nati
       const level = url.searchParams.get("level")?.trim() ?? "";
       const after = url.searchParams.get("after") ?? "";
       if (!track || !level || level.length > 24 || after.length > 16) {
-        return Response.json({ error: "invalid_character_filter" }, { status: 400, headers });
+        return Response.json({ error: "invalid_character_filter" }, { status: 400, headers: errorHeaders });
       }
       const query = new URLSearchParams({ track, level, after });
       return cacheDictionaryResponse(`${url.origin}${pathname}?${query}`, request, env, alreadyLimited, ctx,
@@ -441,13 +442,13 @@ async function handleApiRequest(request: Request, env: ApiEnv, now: number, nati
       try {
         key = decodeURIComponent(pathname.slice("/api/v1/characters/".length, pathname.length - suffix));
       } catch {
-        return Response.json({ error: "invalid_character_key" }, { status: 400, headers });
+        return Response.json({ error: "invalid_character_key" }, { status: 400, headers: errorHeaders });
       }
-      if (!key || key.includes("/")) return Response.json({ error: "invalid_character_key" }, { status: 400, headers });
+      if (!key || key.includes("/")) return Response.json({ error: "invalid_character_key" }, { status: 400, headers: errorHeaders });
       return cacheDictionaryResponse(url.origin + pathname, request, env, alreadyLimited, ctx, async () => {
         if (compounds) return Response.json({ compounds: await characterCompounds(env.DB, key) }, { headers });
         const character = await getCharacter(env.DB, key);
-        if (!character) return Response.json({ error: "character_not_found" }, { status: 404, headers });
+        if (!character) return Response.json({ error: "character_not_found" }, { status: 404, headers: errorHeaders });
         return Response.json({
           key: character.key,
           variants: character.variants,

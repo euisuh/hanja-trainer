@@ -14,7 +14,7 @@ function readings(entry) {
   return [entry.reading, ...entry.reading.split(/[,/]/u).map((reading) => reading.trim().split(/\s+/u).at(-1))];
 }
 
-function offlineDictionary(file) {
+export function offlineDictionary(file) {
   const data = JSON.parse(readFileSync(file, "utf8"));
   if (data.schemaVersion !== 1 || !Array.isArray(data.characters) || !Array.isArray(data.words)) {
     throw new Error("Expected a cjk-v1 dataset snapshot");
@@ -41,8 +41,15 @@ function offlineDictionary(file) {
       return response({ characters: matches.slice(0, 100), nextAfter: matches[100] ? matches[99].key : null });
     }
     const key = decodeURIComponent(url.pathname.split("/")[4]);
+    // Byte order matches SQLite's BINARY collation used by the live API.
+    const bytes = (left, right) => Buffer.compare(Buffer.from(left), Buffer.from(right));
+    const seen = new Set();
     const compounds = data.words.filter((word) => word.members.includes(key))
-      .sort((left, right) => left.track.localeCompare(right.track) || left.levelOrd - right.levelOrd || left.glyph.localeCompare(right.glyph) || left.reading.localeCompare(right.reading))
+      .sort((left, right) => bytes(left.track, right.track) || left.levelOrd - right.levelOrd || bytes(left.glyph, right.glyph) || bytes(left.reading, right.reading))
+      .filter(({ track, glyph, reading, level, sourceUrl }) => {
+        const row = JSON.stringify([track, glyph, reading, level, sourceUrl]);
+        return !seen.has(row) && seen.add(row);
+      })
       .slice(0, 100).map(({ track, glyph, reading, level, sourceUrl }) => ({ track, glyph, reading, level, sourceUrl }));
     return response({ compounds });
   }, undefined, "cjk-v1.json");

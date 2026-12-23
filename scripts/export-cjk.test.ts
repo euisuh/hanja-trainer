@@ -68,3 +68,15 @@ test("generates separate Anki decks and Pleco flashcards with source licenses", 
   assert.ok(pleco.every((row) => row.split("\t").length === 3));
   assert.match(files.get("CJK-SOURCES.md") ?? "", /KANJIDIC2 \(CC-BY-SA-4.0\)/u);
 });
+
+test("fieldSources names the last seed file for every character key", () => {
+  const { characters, fieldSources } = exportCjk();
+  assert.deepEqual(Object.keys(fieldSources).sort(), characters.map(({ key }) => key).sort());
+  for (const key of ["學", "第"]) {
+    const document = parseSeed(JSON.parse(readFileSync(fieldSources[key], "utf8")));
+    const winner = document.characters.find((entry) => entry.key === key);
+    const exported = characters.find((entry) => entry.key === key);
+    assert.equal(exported?.meaningEn, winner?.meaningEn);
+    assert.equal(exported?.strokeCount, winner?.strokeCount);
+  }
+});

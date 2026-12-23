@@ -200,6 +200,16 @@ describe("review and session API", () => {
     expect(await response.json()).toMatchObject({ characters: expect.arrayContaining([expect.objectContaining({ key: "籍" })]) });
   });
 
+  it("does not cache dictionary error responses", async () => {
+    const { sqlite, env } = setup(); databases.push(sqlite);
+    for (const [path, status] of [["/api/v1/characters/%E9%BE%98%E9%BE%98", 404], ["/api/v1/characters/%E0%A4%A", 400], ["/api/v1/characters?track=jp", 400]] as const) {
+      const response = await routeApiRequest(new Request(`https://test${path}`), env);
+      expect(response.status).toBe(status);
+      expect(response.headers.get("cache-control")).toBe("no-store");
+      expect(response.headers.get("access-control-allow-origin")).toBe("*");
+    }
+  });
+
   it("removes the old missing-reading marker from search while preserving 梨", async () => {
     const { sqlite, env } = setup(); databases.push(sqlite);
     sqlite.exec(emitSeedSql(parseSeed(JSON.parse(readFileSync("data/characters/jp-jlpt-n1.json", "utf8")) as unknown)));

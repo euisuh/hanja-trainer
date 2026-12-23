@@ -10,6 +10,8 @@ function readSeeds<T>(directory: string, parse: (value: unknown) => T): T[] {
 
 export function exportCjk() {
   const characters = new Map<string, SeedCharacterEntry>();
+  // Seed order is last-file-wins for shared fields; record which file won.
+  const fieldSources = new Map<string, string>();
   const glyphEdges = new Map<string, { characterKey: string; track: Track; glyph: string; sourceFile: string }>();
   for (const name of readdirSync("data/characters").filter((name) => name.endsWith(".json")).sort()) {
     const sourceFile = `data/characters/${name}`;
@@ -23,6 +25,7 @@ export function exportCjk() {
         }
         glyphEdges.set(key, { characterKey: character.key, track, glyph, sourceFile });
       }
+      fieldSources.set(character.key, sourceFile);
       const previous = characters.get(character.key);
       if (previous) {
         characters.set(character.key, {
@@ -47,6 +50,8 @@ export function exportCjk() {
     sources: readFileSync("data/SOURCES.md", "utf8"),
     characters: [...characters.values()],
     graph: { schemaVersion: 1, glyphEdges: [...glyphEdges.values()] },
+    // File whose meaningEn, meaningKo and strokeCount were exported (and seeded) for each key.
+    fieldSources: Object.fromEntries(fieldSources),
     words: readSeeds("data/words", parseWordSeed).flatMap((document) => document.words),
     sentences: readSeeds("data/sentences", parseSentenceSeed).flatMap((document) => document.sentences),
   };
