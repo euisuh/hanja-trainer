@@ -45,7 +45,10 @@ allow approximately 120 cache misses per minute per client IP at each Cloudflare
 curl http://localhost:8787/api/v1/characters/%E5%AD%B8
 ```
 
-Use `/api/v1/search?reading=がく` to find canonical keys by reading.
+Use `/api/v1/search?reading=がく` to find canonical keys by reading. Results
+come 50 per page; pass `nextAfter` as `after` for the next page.
+Character and compounds lookups accept any track glyph (`学` resolves to 學,
+reported as `canonicalKey`) and return 404 for unknown keys.
 Korean search matches every listed Hanja sound (e.g. `적` for 籍). Japanese
 search accepts either kana script and ignores reading markers. Use kana for
 Japanese input. Mandarin search accepts tone
@@ -57,7 +60,10 @@ JLPT level, then pass `nextAfter` as `after` to fetch the next page. Use
 The snapshot includes a versioned CJK graph in `graph`. Each
 `glyphEdges` entry connects a canonical `characterKey` to a `glyph` used
 in a specific `track` and identifies the repository seed file that supplies
-that mapping. The character records, compound member keys and sentence
+that mapping. `sharedCompounds` groups compounds built from the same canonical
+characters in two or more tracks, with each track's glyph, reading and level, so
+you can compare cognates and spot false friends (the dictionary does not store
+meanings for compounds). The character records, compound member keys and sentence
 target keys provide the rest of the graph. Source terms remain listed in
 `licenses` and `sources`. Use the archive from a release tag to match seed
 paths to the corresponding revision.

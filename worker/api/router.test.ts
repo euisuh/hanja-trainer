@@ -150,6 +150,41 @@ describe("cross-site API writes", () => {
   });
 });
 
+describe("dictionary API", () => {
+  const databases: DatabaseSync[] = [];
+  // SAFETY: the route only calls limit() on this binding.
+  const limiter: RateLimit = { limit: async () => ({ success: true }) };
+  afterEach(() => { for (const database of databases.splice(0)) database.close(); });
+
+  it("answers HEAD on public dictionary routes", async () => {
+    const fixture = setup(); databases.push(fixture.sqlite);
+    fixture.env.DICTIONARY_LIMIT = limiter;
+    for (const path of ["/api/v1/search?reading=gaku", "/api/v1/characters?track=jp&level=N5"]) {
+      const response = await routeApiRequest(request(path, "HEAD"), fixture.env);
+      expect(response.status, path).toBe(200);
+      expect(response.headers.get("access-control-allow-origin")).toBe("*");
+    }
+  });
+
+  it("returns 404 for unknown keys, including compounds", async () => {
+    const fixture = setup(); databases.push(fixture.sqlite);
+    fixture.env.DICTIONARY_LIMIT = limiter;
+    for (const path of ["/api/v1/characters/%F0%A0%80%80", "/api/v1/characters/%F0%A0%80%80/compounds"]) {
+      expect((await routeApiRequest(request(path, "GET"), fixture.env)).status, path).toBe(404);
+    }
+  });
+
+  it("resolves a glyph to its canonical key", async () => {
+    const fixture = setup(); databases.push(fixture.sqlite);
+    fixture.env.DICTIONARY_LIMIT = limiter;
+    fixture.sqlite.exec(`INSERT INTO characters (id, key, meaning_en, meaning_ko, variants, stroke_count) VALUES (1, '學', 'study', '배울 학', '[]', 16);
+      INSERT INTO character_tracks (character_id, track, glyph, kr_reading, kr_level, level_ord) VALUES (1, 'kr', '學', '학', '8급', 1), (1, 'jp', '学', NULL, NULL, 1);`);
+    const response = await routeApiRequest(request(`/api/v1/characters/${encodeURIComponent("学")}/compounds`, "GET"), fixture.env);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ compounds: [] });
+  });
+});
+
 describe("conversation read API", () => {
   const databases: DatabaseSync[] = [];
   afterEach(() => { for (const database of databases.splice(0)) database.close(); });

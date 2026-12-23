@@ -240,9 +240,9 @@ describe("review and session API", () => {
     const query = prepare.mock.calls[0][0];
     const plan = sqlite.prepare(`EXPLAIN QUERY PLAN ${query}`).all("がく", "ガク");
     expect(plan.some(({ detail }) => String(detail).includes("idx_reading_index_normalized"))).toBe(true);
-    expect(await (await get("search?reading=が")).json()).toEqual({ characters: [] });
+    expect(await (await get("search?reading=が")).json()).toEqual({ characters: [], nextAfter: null });
     expect((await get("search")).status).toBe(400);
-    expect(await (await get("search?reading=gaku")).json()).toEqual({ characters: [] });
+    expect(await (await get("search?reading=gaku")).json()).toEqual({ characters: [], nextAfter: null });
     expect(await (await get("characters/一/compounds")).json()).toMatchObject({
       compounds: [{ track: "jp", glyph: "一一", sourceUrl: "https://example.test/source" }],
     });

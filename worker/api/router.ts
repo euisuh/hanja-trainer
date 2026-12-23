@@ -18,7 +18,7 @@ import { createProfile, deleteProfile, ProfileError, renameProfile } from "./pro
 import { getConversationProgress, getConversationSession, getConversationUnit, getConversationUnits, getDueConversationChunks, parseConversationCheckin, saveConversationCheckin } from "./conversation";
 import { getConversationStats } from "./conversationStats";
 import { consumeDemoWrite, createDemoSession, touchGuest } from "./demo";
-import { characterCompounds, charactersAtLevel, searchReadings } from "./dictionary";
+import { characterCompounds, charactersAtLevel, resolveCharacterKey, searchReadings } from "./dictionary";
 import { getCharacter } from "../db/characters";
 import { ScheduleConflict } from "../db/scheduleConflict";
 import type { PublicProfile } from "../../shared/api";
@@ -414,17 +414,20 @@ async function handleApiRequest(request: Request, env: ApiEnv, now: number, nati
     const { pathname } = url;
     const headers = { "access-control-allow-origin": "*", "cache-control": "public, max-age=300" };
     const errorHeaders = { "access-control-allow-origin": "*", "cache-control": "no-store" };
-    if (request.method === "GET" && pathname === "/api/v1/search") {
+    const isRead = request.method === "GET" || request.method === "HEAD";
+    if (isRead && pathname === "/api/v1/search") {
       const raw = url.searchParams.get("reading")?.trim() ?? "";
       const reading = normalizeReading(raw);
       if (!reading || raw.length > 80 || reading.length > 80 || reading.includes("・")) {
         return Response.json({ error: "invalid_reading" }, { status: 400, headers: errorHeaders });
       }
-      const query = new URLSearchParams({ reading });
+      const after = url.searchParams.get("after") ?? "";
+      if (after.length > 16) return Response.json({ error: "invalid_reading" }, { status: 400, headers: errorHeaders });
+      const query = new URLSearchParams({ reading, after });
       return cacheDictionaryResponse(`${url.origin}${pathname}?${query}`, request, env, alreadyLimited, ctx,
-        async () => Response.json({ characters: await searchReadings(env.DB, reading) }, { headers }));
+        async () => Response.json(await searchReadings(env.DB, reading, after), { headers }));
     }
-    if (request.method === "GET" && pathname === "/api/v1/characters") {
+    if (isRead && pathname === "/api/v1/characters") {
       const track = parseTrack(url.searchParams.get("track"));
       const level = url.searchParams.get("level")?.trim() ?? "";
       const after = url.searchParams.get("after") ?? "";
@@ -435,7 +438,7 @@ async function handleApiRequest(request: Request, env: ApiEnv, now: number, nati
       return cacheDictionaryResponse(`${url.origin}${pathname}?${query}`, request, env, alreadyLimited, ctx,
         async () => Response.json(await charactersAtLevel(env.DB, track, level, after), { headers }));
     }
-    if (request.method === "GET" && pathname.startsWith("/api/v1/characters/")) {
+    if (isRead && pathname.startsWith("/api/v1/characters/")) {
       const compounds = pathname.endsWith("/compounds");
       const suffix = compounds ? "/compounds".length : 0;
       let key: string;
@@ -445,12 +448,18 @@ async function handleApiRequest(request: Request, env: ApiEnv, now: number, nati
         return Response.json({ error: "invalid_character_key" }, { status: 400, headers: errorHeaders });
       }
       if (!key || key.includes("/")) return Response.json({ error: "invalid_character_key" }, { status: 400, headers: errorHeaders });
-      return cacheDictionaryResponse(url.origin + pathname, request, env, alreadyLimited, ctx, async () => {
-        if (compounds) return Response.json({ compounds: await characterCompounds(env.DB, key) }, { headers });
-        const character = await getCharacter(env.DB, key);
+      key = key.normalize("NFC");
+      // Rebuild the cache key so every percent-encoding of one key shares an entry.
+      const cacheKey = `${url.origin}/api/v1/characters/${encodeURIComponent(key)}${compounds ? "/compounds" : ""}`;
+      return cacheDictionaryResponse(cacheKey, request, env, alreadyLimited, ctx, async () => {
+        const canonical = await resolveCharacterKey(env.DB, key);
+        if (!canonical) return Response.json({ error: "character_not_found" }, { status: 404, headers: errorHeaders });
+        if (compounds) return Response.json({ compounds: await characterCompounds(env.DB, canonical) }, { headers });
+        const character = await getCharacter(env.DB, canonical);
         if (!character) return Response.json({ error: "character_not_found" }, { status: 404, headers: errorHeaders });
         return Response.json({
           key: character.key,
+          canonicalKey: character.key,
           variants: character.variants,
           meaningEn: character.meaningEn,
           meaningKo: character.meaningKo,

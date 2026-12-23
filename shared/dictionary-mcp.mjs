@@ -13,13 +13,13 @@ export function normalizeReading(reading) {
 export const httpVersions = ["2025-11-25", "2025-06-18", "2025-03-26"];
 const tools = {
   lookup_reading: {
-    description: "Find CJK character keys by exact Hangul sound, Japanese kana or Mandarin pinyin.",
-    properties: { reading: { type: "string", minLength: 1, maxLength: 80 } },
+    description: "Find CJK character keys by exact Hangul sound, Japanese kana or Mandarin pinyin. Pass nextAfter as after for the next page.",
+    properties: { reading: { type: "string", minLength: 1, maxLength: 80 }, after: { type: "string", maxLength: 16 } },
     required: ["reading"],
     path: () => "/api/v1/search",
   },
   compounds: {
-    description: "List dictionary compounds and their source links for a canonical character key.",
+    description: "List dictionary compounds and their source links for a character key or any track glyph (e.g. 学 resolves to 學).",
     properties: { key: { type: "string", minLength: 1, maxLength: 16, pattern: "^[^/]+$" } },
     required: ["key"],
     path: ({ key }) => `/api/v1/characters/${encodeURIComponent(key)}/compounds`,

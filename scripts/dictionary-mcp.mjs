@@ -25,9 +25,11 @@ export function offlineDictionary(file) {
     if (url.pathname === "/api/v1/search") {
       const reading = normalizeReading(url.searchParams.get("reading"));
       if (!reading || reading.includes("・")) return new globalThis.Response(null, { status: 400 });
-      return response({ characters: characters.filter(({ tracks }) => tracks.some((entry) =>
-        readings(entry).some((candidate) => normalizeReading(candidate) === reading)))
-        .slice(0, 50).map(({ key, meaningEn }) => ({ key, meaningEn })) });
+      const after = url.searchParams.get("after") ?? "";
+      const matches = characters.filter(({ key, tracks }) => Buffer.compare(Buffer.from(key), Buffer.from(after)) > 0
+        && tracks.some((entry) => readings(entry).some((candidate) => normalizeReading(candidate) === reading)))
+        .map(({ key, meaningEn }) => ({ key, meaningEn }));
+      return response({ characters: matches.slice(0, 50), nextAfter: matches[50] ? matches[49].key : null });
     }
     if (url.pathname === "/api/v1/characters") {
       const track = url.searchParams.get("track");
@@ -40,7 +42,12 @@ export function offlineDictionary(file) {
       });
       return response({ characters: matches.slice(0, 100), nextAfter: matches[100] ? matches[99].key : null });
     }
-    const key = decodeURIComponent(url.pathname.split("/")[4]);
+    const requested = decodeURIComponent(url.pathname.split("/")[4]).normalize("NFC");
+    // Canonical key wins over a glyph match, as in resolveCharacterKey.
+    const found = characters.find(({ key }) => key === requested)
+      ?? characters.find(({ tracks }) => tracks.some(({ glyph }) => glyph === requested));
+    if (!found) return new globalThis.Response(null, { status: 404 });
+    const key = found.key;
     // Byte order matches SQLite's BINARY collation used by the live API.
     const bytes = (left, right) => Buffer.compare(Buffer.from(left), Buffer.from(right));
     const seen = new Set();

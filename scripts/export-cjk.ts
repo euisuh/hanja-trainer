@@ -8,6 +8,21 @@ function readSeeds<T>(directory: string, parse: (value: unknown) => T): T[] {
     .map((name) => parse(JSON.parse(readFileSync(`${directory}/${name}`, "utf8"))));
 }
 
+type SeedWord = ReturnType<typeof parseWordSeed>["words"][number];
+
+// Compounds built from the same canonical characters in two or more tracks.
+// Readings sit side by side; meanings differ often, so this lists candidates, not claims of equivalence.
+export function sharedCompounds(words: SeedWord[]) {
+  const groups = new Map<string, { members: string[]; tracks: Array<{ track: Track; glyph: string; reading: string; level: string }> }>();
+  for (const { track, glyph, reading, level, members } of words) {
+    const id = JSON.stringify(members);
+    const group = groups.get(id) ?? { members, tracks: [] };
+    group.tracks.push({ track, glyph, reading, level });
+    groups.set(id, group);
+  }
+  return [...groups.values()].filter(({ tracks }) => new Set(tracks.map(({ track }) => track)).size >= 2);
+}
+
 export function exportCjk() {
   const characters = new Map<string, SeedCharacterEntry>();
   // Seed order is last-file-wins for shared fields; record which file won.
@@ -36,6 +51,7 @@ export function exportCjk() {
       } else characters.set(character.key, character);
     }
   }
+  const words = readSeeds("data/words", parseWordSeed).flatMap((document) => document.words);
   return {
     schemaVersion: 1,
     generatedAt: new Date().toISOString(),
@@ -49,10 +65,10 @@ export function exportCjk() {
     ],
     sources: readFileSync("data/SOURCES.md", "utf8"),
     characters: [...characters.values()],
-    graph: { schemaVersion: 1, glyphEdges: [...glyphEdges.values()] },
+    graph: { schemaVersion: 1, glyphEdges: [...glyphEdges.values()], sharedCompounds: sharedCompounds(words) },
     // File whose meaningEn, meaningKo and strokeCount were exported (and seeded) for each key.
     fieldSources: Object.fromEntries(fieldSources),
-    words: readSeeds("data/words", parseWordSeed).flatMap((document) => document.words),
+    words,
     sentences: readSeeds("data/sentences", parseSentenceSeed).flatMap((document) => document.sentences),
   };
 }

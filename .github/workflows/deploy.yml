@@ -31,5 +31,7 @@ jobs:
         run: |
           npm run check:production-pin
           npx --no-install wrangler d1 migrations apply DB --remote --config wrangler.production.jsonc
+          # Idempotent upserts: keeps live D1 in step with the seed JSON baked into the snapshot.
+          npx --no-install tsx scripts/seed.ts --remote --config=wrangler.production.jsonc data/characters/*.json data/sentences/*.json data/words/*.json data/conversation/unit-*.json
           npx --no-install wrangler deploy --config wrangler.production.jsonc
       - run: node scripts/smoke-prod.mjs

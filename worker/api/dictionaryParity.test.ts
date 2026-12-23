@@ -10,7 +10,7 @@ import { offlineDictionary } from "../../scripts/dictionary-mcp.mjs";
 import { emitSeedSql, emitWordSeedSql, parseSeed, parseWordSeed } from "../../scripts/seed";
 import { applyMigrations } from "../test/schema";
 import { normalizeReading } from "../../shared/dictionary-mcp.mjs";
-import { charactersAtLevel, characterCompounds, searchReadings } from "./dictionary";
+import { charactersAtLevel, characterCompounds, resolveCharacterKey, searchReadings } from "./dictionary";
 
 const files = (directory: string) => readdirSync(directory).filter((name) => name.endsWith(".json")).sort();
 const sqlite = new DatabaseSync(":memory:");
@@ -43,9 +43,40 @@ test("offline search matches the SQL API for every indexed reading", async () =>
   expect(readings.length).toBeGreaterThan(100);
   // The router normalizes the query before searching, so the SQL side does too.
   for (const reading of new Set(readings.map(normalizeReading))) {
-    expect(await tool("lookup_reading", { reading }), reading).toEqual({ characters: await searchReadings(db, reading) });
+    let after = "";
+    for (;;) {
+      const expected = await searchReadings(db, reading, after);
+      expect(await tool("lookup_reading", { reading, after }), `${reading} ${after}`).toEqual(expected);
+      if (!expected.nextAfter) break;
+      after = expected.nextAfter;
+    }
   }
 }, 120_000);
+
+test("search pages past 50 results instead of truncating", async () => {
+  const first = await searchReadings(db, "コウ");
+  expect(first.characters).toHaveLength(50);
+  expect(first.nextAfter).toBe(first.characters[49].key);
+  const second = await searchReadings(db, "コウ", first.nextAfter!);
+  expect(second.characters.length).toBeGreaterThan(0);
+});
+
+test("glyph, compatibility ideograph and unknown keys resolve the same offline and in SQL", async () => {
+  const rows = sqlite.prepare("SELECT DISTINCT c.key, ct.glyph FROM characters c JOIN character_tracks ct ON ct.character_id = c.id WHERE ct.glyph <> c.key").all() as Array<{ key: string; glyph: string }>;
+  expect(rows.length).toBeGreaterThan(100);
+  for (const { glyph } of rows.slice(0, 50)) {
+    const canonical = await resolveCharacterKey(db, glyph);
+    expect(canonical, glyph).not.toBeNull();
+    expect(await tool("compounds", { key: glyph }), glyph).toEqual({ compounds: await characterCompounds(db, canonical!) });
+  }
+  expect(await resolveCharacterKey(db, "學")).toBe("學");
+  // U+F902 is a compatibility ideograph whose NFC form is 車.
+  expect(await resolveCharacterKey(db, "\uF902")).toBe("車");
+  expect(await tool("compounds", { key: "\uF902" })).toEqual({ compounds: await characterCompounds(db, "車") });
+  expect(await resolveCharacterKey(db, "𠀀")).toBeNull();
+  const response = await offline({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "compounds", arguments: { key: "𠀀" } } });
+  expect(response.result.isError).toBe(true);
+});
 
 test("offline level paging and compounds match the SQL API", async () => {
   const levels = sqlite.prepare("SELECT DISTINCT track, COALESCE(kr_level, jp_jlpt, cn_hsk) AS level FROM character_tracks").all() as Array<{ track: "kr" | "jp" | "cn"; level: string }>;

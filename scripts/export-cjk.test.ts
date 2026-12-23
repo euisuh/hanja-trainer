@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { parseSeed } from "./seed.ts";
-import { exportCjk } from "./export-cjk.ts";
+import { exportCjk, sharedCompounds } from "./export-cjk.ts";
 
 test("exports a multilingual dataset with resolvable references and source attribution", () => {
   const data = exportCjk();
@@ -79,4 +79,13 @@ test("fieldSources names the last seed file for every character key", () => {
     assert.equal(exported?.meaningEn, winner?.meaningEn);
     assert.equal(exported?.strokeCount, winner?.strokeCount);
   }
+});
+
+test("sharedCompounds groups same-member compounds across tracks", () => {
+  const word = (track: "kr" | "jp" | "cn", glyph: string, members: string[]) => ({ track, glyph, reading: "r", level: "L", levelOrd: 1, sourceUrl: "https://x.test/", members });
+  const shared = sharedCompounds([word("jp", "勉強", ["勉", "強"]), word("kr", "勉強", ["勉", "強"]), word("jp", "学校", ["學", "校"]), word("jp", "学校", ["學", "校"])]);
+  assert.equal(shared.length, 1);
+  assert.deepEqual(shared[0].members, ["勉", "強"]);
+  assert.deepEqual(shared[0].tracks.map(({ track }) => track), ["jp", "kr"]);
+  assert.ok(exportCjk().graph.sharedCompounds.length > 0);
 });
