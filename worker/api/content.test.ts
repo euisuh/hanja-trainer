@@ -1,7 +1,8 @@
+import { buildKunItem, buildReadingItem, buildUnitTestQueue } from "../../shared/buildQueue";
 /* oxlint-disable anti-slop/no-unknown-parameters, anti-slop/no-runtime-typeof, anti-slop/require-safety-comment-for-type-assertion -- Existing SQLite D1 test adapter and fixtures predate changed-file lint. */
 import { readFileSync } from "node:fs";
 import { DatabaseSync, type SQLInputValue } from "node:sqlite";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { CharacterDetailResponse, CurriculumResponse, StartSessionResponse, StatsResponse, UnitStudyResponse, UnitTestAnswer, UnitTestResult } from "../../shared/api";
 import { emitSeedSql, emitSentenceSeedSql, emitWordSeedSql, levelOrdFor, parseSeed, parseSentenceSeed, parseWordSeed } from "../../scripts/seed";
 import type { Track } from "../../shared/types";
@@ -705,13 +706,58 @@ describe("content API", () => {
     expect((await load()).tracks.find((track) => track.track === "jp")?.secondaryScale).toMatchObject({ name: "漢検", level: "10級", known: 0, nextLevel: "9級" });
   });
 
+  it("hydrates only the issued character IDs on three-track startup", async () => {
+    const fixture = setupSeeds(CHARACTER_FILES); databases.push(fixture.sqlite);
+    const db = fixture.env.DB;
+    const prepare = db.prepare.bind(db);
+    const hydratedIds: number[][] = [];
+    vi.spyOn(db, "prepare").mockImplementation((query) => {
+      const statement = prepare(query);
+      if (query.includes("example_sentences")) {
+        const bind = statement.bind.bind(statement);
+        vi.spyOn(statement, "bind").mockImplementation((...args) => {
+          const [ids] = args;
+          if (typeof ids !== "string") throw new Error("Expected a JSON list of character IDs");
+          hydratedIds.push(JSON.parse(ids));
+          return bind(...args);
+        });
+      }
+      return statement;
+    });
+    const result = await startSession(db, 1, { mode: "lesson", tracks: ["kr", "jp", "cn"], limit: 8 }, "compact-start");
+    expect(result.cards).toHaveLength(8);
+    const idFor = fixture.sqlite.prepare("SELECT id FROM characters WHERE key = ?");
+    expect(hydratedIds).toEqual([[...new Set(result.cards.map(({ characterKey }) => idFor.get(characterKey)?.id))]]);
+  });
+
+  it("preserves 梨's kun and tests 峠 without generating an on-reading answer", async () => {
+    const fixture = setupSeeds(JP_FILES); databases.push(fixture.sqlite);
+    const corpus = await listForTracks(fixture.env.DB, ["jp"]);
+    const pear = corpus.find(({ key }) => key === "梨")!;
+    const pass = corpus.find(({ key }) => key === "峠")!;
+    const kun = buildKunItem(pear, corpus, 0);
+    expect(kun?.options[kun.answerIndex].label).toBe("なし");
+    expect(buildReadingItem(pass, "jp", corpus, 0)).toBeUndefined();
+    const unit = buildUnitTestQueue({ targets: [pear, pass], characters: corpus, track: "jp" });
+    expect(unit).toHaveLength(4);
+    expect(unit.filter(({ character }) => character.id === pass.id).map(({ kind }) => kind)).toEqual(["kun", "kun"]);
+    fixture.env.DICTIONARY_LIMIT = { limit: async () => ({ success: true }) };
+    const response = await routeApiRequest(new Request("https://test/api/v1/characters/峠"), fixture.env);
+    expect(await response.json()).toMatchObject({ tracks: [expect.objectContaining({ track: "jp", on: null })] });
+  });
+
   it("keeps every Japanese API payload canonical when display setting is hiragana", async () => {
     const fixture = setup(); databases.push(fixture.sqlite);
     fixture.sqlite.exec("UPDATE profile SET onyomi_script = 'hiragana'");
     const canonical = new Set((fixture.sqlite.prepare("SELECT jp_on FROM character_tracks WHERE track = 'jp'").all() as Array<{ jp_on: string }>).map((row) => row.jp_on));
 
     const curriculum = await (await routeApiRequest(new Request("https://test/api/curriculum?track=jp"), fixture.env)).json() as CurriculumResponse;
-    expect(curriculum.units.flatMap((unit) => unit.nodes).every((node) => canonical.has(node.reading))).toBe(true);
+    const expectedReading = new Map(fixture.sqlite.prepare(
+      "SELECT c.key, ct.jp_on FROM character_tracks ct JOIN characters c ON c.id = ct.character_id WHERE ct.track = 'jp'",
+    ).all().map(({ key, jp_on }) => [key, jp_on === "-" ? "" : jp_on]));
+    for (const node of curriculum.units.flatMap((unit) => unit.nodes)) {
+      expect(node.reading, node.key).toBe(expectedReading.get(node.key));
+    }
 
     const key = curriculum.units[0].nodes[0].key;
     const stored = fixture.sqlite.prepare("SELECT ct.character_id, ct.jp_on FROM character_tracks ct JOIN characters c ON c.id = ct.character_id WHERE c.key = ? AND ct.track = 'jp'").get(key) as { character_id: number; jp_on: string };
@@ -720,7 +766,7 @@ describe("content API", () => {
 
     const lesson = await (await routeApiRequest(new Request("https://test/api/session/start", { method: "POST", headers: { "content-type": "application/json", "x-hanja-profile-id": "1" }, body: JSON.stringify({ mode: "lesson", tracks: ["jp"], limit: 4 }) }), fixture.env)).json() as StartSessionResponse;
     expect(lesson.cards.filter((card) => card.kind === "reading").flatMap((card) => card.options).every((option) => canonical.has(option.label))).toBe(true);
-    expect(lesson.cards.filter((card) => card.kind === "kun").flatMap((card) => card.options).every((option) => option.label !== "なし")).toBe(true);
+    expect(lesson.cards.filter((card) => card.kind === "kun").flatMap((card) => card.options).every((option) => option.label !== "" && option.label !== "-")).toBe(true);
 
     fixture.sqlite.prepare("INSERT INTO review_states VALUES (1, ?, 'jp', 2, 5, 1, 2, 0, 2, 0, 2, 0, 0, 1, 1)").run(stored.character_id);
     const due = await (await routeApiRequest(new Request("https://test/api/reviews/due?tracks=jp&limit=1"), fixture.env)).json() as { cards: Array<{ reading: string }> };

@@ -74,7 +74,7 @@ export function reviewKey(characterId: number, track: Track): string {
 
 export function readingFor(entry: TrackEntry): AnswerOption {
   if (entry.track === "kr") return { label: entry.reading };
-  if (entry.track === "jp") return { label: entry.on };
+  if (entry.track === "jp") return { label: entry.on ?? "" };
   return { label: entry.pinyin };
 }
 
@@ -172,7 +172,7 @@ function phoneticTier(correct: TrackEntry, candidate: TrackEntry): number {
     if (a.final === b.final || a.initial === b.initial && pinyinRime(a.final) === pinyinRime(b.final)) return 1;
     return 2;
   }
-  if (correct.track === "jp" && candidate.track === "jp") {
+  if (correct.track === "jp" && candidate.track === "jp" && correct.on !== null && candidate.on !== null) {
     if (voicingSwap(correct.on, candidate.on)) return 0;
     if (longVowelSwap(correct.on, candidate.on)) return 1;
     if (finalMoraSwap(correct.on, candidate.on)) return 2;
@@ -185,13 +185,13 @@ function phoneticTier(correct: TrackEntry, candidate: TrackEntry): number {
 
 function sampleDistractors(correctEntry: TrackEntry, entries: TrackEntry[], random: () => number, excluded = new Set<string>()): AnswerOption[] {
   const seen = new Set([readingFor(correctEntry).label]);
-  const allCandidates = entries
-    .map((entry) => ({ entry, option: readingFor(entry) }))
-    .filter(({ option }) => {
-      if (seen.has(option.label)) return false;
-      seen.add(option.label);
-      return true;
-    });
+  const allCandidates = entries.flatMap((entry) => {
+    if (entry.track === "jp" && entry.on === null) return [];
+    const option = readingFor(entry);
+    if (seen.has(option.label)) return [];
+    seen.add(option.label);
+    return [{ entry, option }];
+  });
   const alternatives = allCandidates.filter(({ option }) => !excluded.has(option.label));
   const candidates = alternatives.length >= 3 ? alternatives : allCandidates;
 
@@ -201,14 +201,14 @@ function sampleDistractors(correctEntry: TrackEntry, entries: TrackEntry[], rand
     .map((candidate) => ({
       ...candidate,
       tier: phoneticTier(correctEntry, candidate.entry),
-      shape: candidate.option.label.split(separator).length === segmentCount ? 0 : 1,
+      segmentPenalty: candidate.option.label.split(separator).length === segmentCount ? 0 : 1,
     }))
-    .sort((a, b) => a.tier - b.tier || a.shape - b.shape || Math.abs(a.entry.levelOrd - correctEntry.levelOrd) - Math.abs(b.entry.levelOrd - correctEntry.levelOrd) || a.entry.characterId - b.entry.characterId);
+    .sort((a, b) => a.tier - b.tier || a.segmentPenalty - b.segmentPenalty || Math.abs(a.entry.levelOrd - correctEntry.levelOrd) - Math.abs(b.entry.levelOrd - correctEntry.levelOrd) || a.entry.characterId - b.entry.characterId);
   if (alternatives.length > 0 && alternatives.length < 3) {
     const picked = [...ranked.filter(({ option }) => !excluded.has(option.label)), ...ranked.filter(({ option }) => excluded.has(option.label))].slice(0, 3);
-    if (correctEntry.track === "jp" && !picked.some((candidate) => candidate.shape === 0)) {
-      const sameShape = ranked.find((candidate) => candidate.shape === 0);
-      if (sameShape) picked[picked.length - 1] = sameShape;
+    if (correctEntry.track === "jp" && !picked.some((candidate) => candidate.segmentPenalty === 0)) {
+      const sameSegmentCount = ranked.find((candidate) => candidate.segmentPenalty === 0);
+      if (sameSegmentCount) picked[picked.length - 1] = sameSegmentCount;
     }
     return picked.map(({ option }) => option);
   }
@@ -224,9 +224,9 @@ function sampleDistractors(correctEntry: TrackEntry, entries: TrackEntry[], rand
     [pool[index], pool[swap]] = [pool[swap], pool[index]];
   }
   const picked = [first, ...pool.slice(0, 2)];
-  if (correctEntry.track === "jp" && !picked.some((candidate) => candidate.shape === 0)) {
-    const sameShape = ranked.find((candidate) => candidate.shape === 0 && !picked.includes(candidate));
-    if (sameShape) picked[2] = sameShape;
+  if (correctEntry.track === "jp" && !picked.some((candidate) => candidate.segmentPenalty === 0)) {
+    const sameSegmentCount = ranked.find((candidate) => candidate.segmentPenalty === 0 && !picked.includes(candidate));
+    if (sameSegmentCount) picked[2] = sameSegmentCount;
   }
   return picked.map(({ option }) => option);
 }
@@ -242,6 +242,7 @@ function rotatedAnswer(correct: AnswerOption, distractors: AnswerOption[], offse
 function optionsFor(character: CharacterEntry, track: Track, characters: CharacterEntry[], offset: number, random: () => number, excluded?: Set<string>): { options: AnswerOption[]; answerIndex: number } | undefined {
   const correctEntry = character.tracks.find((entry) => entry.track === track);
   if (!correctEntry) throw new Error(`Character ${character.key} has no ${track} track`);
+  if (correctEntry.track === "jp" && correctEntry.on === null) return undefined;
   const correct = readingFor(correctEntry);
   const distractors = sampleDistractors(correctEntry, characters
     .filter((candidate) => candidate.id !== character.id)
@@ -256,10 +257,10 @@ export function buildReadingItem(character: CharacterEntry, track: Track, charac
 
 function alternateAnswer(kind: "meaning" | "kun", character: CharacterEntry, entry: TrackEntry): AnswerOption | undefined {
   if (kind === "meaning") return meaningFor(character, entry.track);
-  return entry.track === "jp" && entry.kun !== "なし" ? { label: entry.kun } : undefined;
+  return entry.track === "jp" && entry.kun !== null ? { label: entry.kun } : undefined;
 }
 
-function buildAlternateItem(kind: "meaning" | "kun", character: CharacterEntry, track: Track, characters: CharacterEntry[], offset: number, random: () => number): RecallQueueItem | undefined {
+function buildAlternateItem(kind: "meaning" | "kun", character: CharacterEntry, track: Track, characters: CharacterEntry[], offset: number, random: () => number, excluded?: Set<string>): RecallQueueItem | undefined {
   const correctEntry = character.tracks.find((entry) => entry.track === track);
   if (!correctEntry) throw new Error(`Character ${character.key} has no ${track} track`);
   const correct = alternateAnswer(kind, character, correctEntry);
@@ -276,7 +277,8 @@ function buildAlternateItem(kind: "meaning" | "kun", character: CharacterEntry, 
     })
     .sort((left, right) => Math.abs(left.levelOrd - correctEntry.levelOrd) - Math.abs(right.levelOrd - correctEntry.levelOrd) || left.tie - right.tie || left.characterId - right.characterId)
     .map(({ option }) => option);
-  const answer = rotatedAnswer(correct, distractors, offset);
+  const alternatives = excluded ? distractors.filter((option) => !excluded.has(option.label)) : distractors;
+  const answer = rotatedAnswer(correct, alternatives.length >= 3 ? alternatives : distractors, offset);
   return answer ? { kind, character, track, ...answer } : undefined;
 }
 
@@ -313,14 +315,16 @@ function normalizedWordReading(word: WordEntry): string {
 function wordDistractors(word: WordEntry, words: WordEntry[], random: () => number): AnswerOption[] {
   const seen = new Set([word.reading]);
   const correct = normalizedWordReading(word);
-  return words
-    .filter((candidate) => candidate.track === word.track && candidate.id !== word.id && !seen.has(candidate.reading) && seen.add(candidate.reading))
-    .map((candidate) => ({
+  return words.flatMap((candidate) => {
+    if (candidate.track !== word.track || candidate.id === word.id || seen.has(candidate.reading)) return [];
+    seen.add(candidate.reading);
+    return [{
       candidate,
       distance: editDistance(correct, normalizedWordReading(candidate)),
       levelDistance: Math.abs(word.levelOrd - candidate.levelOrd),
       tie: random(),
-    }))
+    }];
+  })
     .sort((left, right) => left.distance - right.distance || left.levelDistance - right.levelDistance || left.tie - right.tie || left.candidate.id - right.candidate.id)
     .slice(0, 3)
     .map(({ candidate }) => ({ label: candidate.reading }));
@@ -351,13 +355,19 @@ export function buildUnitTestQueue({
   characters: CharacterEntry[];
   track: Track;
   random?: () => number;
-}): ReadingQueueItem[] {
+}): RecallQueueItem[] {
   if (targets.length < 2) return [];
   const firstTargets = shuffle(targets, random);
-  const first = firstTargets.map((character, index) => {
-    const answer = optionsFor(character, track, characters, character.id + index, random);
-    return answer ? { kind: "reading" as const, character, track, ...answer } : undefined;
-  });
+  function question(character: CharacterEntry, offset: number, excluded?: Set<string>): RecallQueueItem | undefined {
+    const entry = character.tracks.find((candidate) => candidate.track === track);
+    if (entry?.track === "jp" && entry.on === null) {
+      return buildAlternateItem("kun", character, track, characters, offset, random, excluded)
+        ?? buildAlternateItem("meaning", character, track, characters, offset, random, excluded);
+    }
+    const answer = optionsFor(character, track, characters, offset, random, excluded);
+    return answer ? { kind: "reading", character, track, ...answer } : undefined;
+  }
+  const first = firstTargets.map((character, index) => question(character, character.id + index));
   if (first.some((item) => item === undefined)) return [];
 
   const firstById = new Map(first.map((item) => [item!.character.id, item!]));
@@ -366,15 +376,15 @@ export function buildUnitTestQueue({
   const second = secondTargets.map((character, index) => {
     const previous = firstById.get(character.id)!;
     const excluded = new Set(previous.options.filter((_, optionIndex) => optionIndex !== previous.answerIndex).map((option) => option.label));
-    const answer = optionsFor(character, track, characters, character.id + targets.length + index, random, excluded);
+    const answer = question(character, character.id + targets.length + index, excluded);
     if (!answer) return undefined;
     if (answer.answerIndex === previous.answerIndex) {
       answer.options.push(answer.options.shift()!);
       answer.answerIndex = (answer.answerIndex + answer.options.length - 1) % answer.options.length;
     }
-    return { kind: "reading" as const, character, track, ...answer };
+    return answer;
   });
-  return second.some((item) => item === undefined) ? [] : [...first, ...second] as ReadingQueueItem[];
+  return first.every((item) => item !== undefined) && second.every((item) => item !== undefined) ? [...first, ...second] : [];
 }
 
 function placementPairs(pairs: QueuePair[], enabledTracks: Track[], length: number): QueuePair[] {
@@ -414,7 +424,8 @@ export function buildQueue({
     .sort((a, b) => a.state!.due.getTime() - b.state!.due.getTime());
   const fresh = pairs.filter((pair) => !pair.state && (!freshKeys || freshKeys.has(reviewKey(pair.character.id, pair.track))));
   const levelReview = levelReviewKeys ? shuffle(pairs.filter((pair) => levelReviewKeys.has(reviewKey(pair.character.id, pair.track))), random) : [];
-  const placement = placementKeys ? pairs.filter((pair) => placementKeys.has(reviewKey(pair.character.id, pair.track))) : pairs;
+  const placement = pairs.filter((pair) => (!placementKeys || placementKeys.has(reviewKey(pair.character.id, pair.track)))
+    && pair.character.tracks.some((entry) => entry.track === pair.track && (entry.track !== "jp" || entry.on !== null)));
   const available = mode === "review" ? due : mode === "lesson" ? [...due, ...fresh] : mode === "level-review" ? levelReview : placementPairs(placement, enabledTracks, length);
   if (available.length === 0) return [];
 
@@ -448,7 +459,9 @@ export function buildQueue({
     const key = reviewKey(pair.character.id, pair.track);
     considered.add(key);
     const entry = pair.character.tracks.find((candidate) => candidate.track === pair.track)!;
-    const kinds: RecallQueueItem["kind"][] = entry.track === "jp" && entry.kun !== "なし" ? ["reading", "meaning", "kun"] : ["reading", "meaning"];
+    const kinds: RecallQueueItem["kind"][] = ["meaning"];
+    if (entry.track !== "jp" || entry.on !== null) kinds.unshift("reading");
+    if (entry.track === "jp" && entry.kun !== null) kinds.push("kun");
     const kindOffset = kindOffsets.get(pair.track) ?? Math.floor(random() * kinds.length);
     kindOffsets.set(pair.track, kindOffset + 1);
     const kind = mode === "placement" ? "reading" : kinds[kindOffset % kinds.length];

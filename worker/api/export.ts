@@ -1,3 +1,4 @@
+import { MAX_PROFILE_XP } from "../../shared/session";
 import { S_MAX, S_MIN } from "ts-fsrs";
 import { TRACKS } from "../../shared/types";
 import { PinError } from "../auth/pin";
@@ -229,7 +230,7 @@ export async function importLearningData(db: D1Database, profileId: number, valu
   const goal = profile.daily_goal;
   const timezone = profile.timezone;
   // oxlint-disable-next-line anti-slop/no-runtime-typeof -- Validate exported settings before binding them.
-  if (typeof xp !== "number" || !Number.isSafeInteger(xp) || xp < 0 || typeof timezone !== "string" || timezone.length > 100) invalidImport();
+  if (typeof xp !== "number" || !Number.isSafeInteger(xp) || xp < 0 || xp > MAX_PROFILE_XP || typeof timezone !== "string" || timezone.length > 100) invalidImport();
   try { new Intl.DateTimeFormat("en", { timeZone: timezone }); } catch { invalidImport(); }
   // oxlint-disable-next-line anti-slop/no-runtime-typeof -- Validate exported settings before binding them.
   if (typeof profile.enabled_tracks !== "string") invalidImport();

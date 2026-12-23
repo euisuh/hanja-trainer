@@ -42,6 +42,17 @@ it.each(["android", "ios"])("shares a UTF-8 cache file on %s", async (platform) 
   expect(rmdir).toHaveBeenLastCalledWith({ path: expect.stringMatching(/^hanja-progress-/u), directory: "CACHE", recursive: true });
 });
 
+it("keeps the pending records filename when sharing a native backup", async () => {
+  native.platform = "ios";
+  const filename = "hanja-pending-reviews-1.json";
+  const uri = `file:///cache/${filename}`;
+  writeFile.mockResolvedValueOnce({ uri });
+  const { shareBackup } = await import("./shareBackup");
+  await shareBackup("[]", filename);
+  expect(writeFile).toHaveBeenLastCalledWith(expect.objectContaining({ path: expect.stringMatching(/\/hanja-pending-reviews-1\.json$/u), data: "[]" }));
+  expect(share).toHaveBeenLastCalledWith({ files: [uri] });
+});
+
 it("preserves a share error when cache cleanup also fails", async () => {
   native.platform = "android";
   writeFile.mockResolvedValueOnce({ uri: "file:///cache/hanja-progress.json" });

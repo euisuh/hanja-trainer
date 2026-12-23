@@ -25,13 +25,18 @@ automatic comparison is unavailable.
 
 Talk shows when speaking attempts could not be saved. Use its sync panel to
 retry pending attempts, export pending or rejected records, or clear rejected
-records after saving a copy.
+records after saving a copy. Android and iOS open the system share sheet for
+pending or rejected records.
+
+Profile XP is capped at 1 trillion. Higher XP values in imported backups are
+rejected, and session records continue to save once a profile reaches the cap.
 
 ## Public CJK data
 
 The web build publishes a roughly 1 MB `/datasets/cjk-v1.json` snapshot with
 characters, variants, readings, compounds, sentences, and structured license
-metadata. Source terms include Unicode data terms, CC BY-SA 4.0 for KANJIDIC2
+metadata. Japanese readings use JSON `null` for a missing on or kun reading.
+梨 retains its kun reading `なし`. Source terms include Unicode data terms, CC BY-SA 4.0 for KANJIDIC2
 and Wiktionary, and CC BY 2.0 FR or CC0 for Tatoeba sentences. Follow the field
 and row attribution in [data/SOURCES.md](data/SOURCES.md). Dictionary endpoints
 allow approximately 120 cache misses per minute per client IP at each Cloudflare location.
@@ -84,24 +89,26 @@ development. The hosted URL will be `https://hanja.uiseoya.com/mcp` after
 deployment. The server provides reading lookup, attributed compounds, and
 curriculum lists without a profile.
 
-For a stdio client, download the dataset archive from a release and run
-`npx -p ./hanja-trainer-cjk-dataset-0.2.0.tgz hanja-dictionary-mcp`,
-or use the script from a checkout. Set `HANJA_API_ORIGIN=http://localhost:8787`
-to query a local Worker.
+For offline stdio, install the downloaded dataset archive with npm and run
+`npx --no-install hanja-dictionary-mcp`. The installed command reads the bundled
+snapshot and handles all three tools locally. For a checkout, run `npm run build`
+and set `HANJA_DATASET_PATH=dist/client/datasets/cjk-v1.json` before starting the
+script. Set `HANJA_API_ORIGIN=http://localhost:8787` instead to query a local Worker.
 
 ```json
 {
   "mcpServers": {
     "hanja-dictionary": {
       "command": "node",
-      "args": ["/path/to/hanja-trainer/scripts/dictionary-mcp.mjs"]
+      "args": ["/path/to/hanja-trainer/scripts/dictionary-mcp.mjs"],
+      "env": { "HANJA_DATASET_PATH": "/path/to/cjk-v1.json" }
     }
   }
 }
 ```
 
 The server exposes `lookup_reading`, `compounds`, and `level_list` over stdio.
-Results include the dictionary URL and its original attribution fields.
+Results identify the snapshot or API URL. Compound entries retain their source URLs.
 No account or local study history is required.
 
 ### Flashcards for Anki and Pleco

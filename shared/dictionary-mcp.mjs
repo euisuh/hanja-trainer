@@ -1,4 +1,15 @@
 /* oxlint-disable anti-slop/no-runtime-typeof -- Validate untrusted JSON-RPC envelopes and tool inputs at the stdio boundary. */
+const toneGroups = { a: "āáǎà", e: "ēéěè", i: "īíǐì", o: "ōóǒò", u: "ūúǔù", v: "üǖǘǚǜ" };
+export function normalizeReading(reading) {
+  const kana = reading.normalize("NFKC").trim().replace(/[ァ-ヶ]/gu, (kana) => String.fromCharCode(kana.charCodeAt(0) - 0x60)).replaceAll("-", "");
+  const pinyin = kana.toLowerCase().replace(/u:/gu, "ü");
+  if (!/^[a-züāáǎàēéěèīíǐìōóǒòūúǔùǖǘǚǜ]+[0-5]?$/u.test(pinyin)) return kana;
+  return Object.entries(toneGroups).reduce(
+    (folded, [plain, marked]) => folded.replace(new RegExp(`[${marked}]`, "gu"), plain),
+    pinyin.replace(/[0-5]$/u, ""),
+  );
+}
+
 export const httpVersions = ["2025-11-25", "2025-06-18", "2025-03-26"];
 const tools = {
   lookup_reading: {
@@ -43,7 +54,7 @@ function validArguments(args, tool) {
     });
 }
 
-export function dictionaryServer(origin, fetcher = globalThis.fetch, versions = [...httpVersions, "2024-11-05"]) {
+export function dictionaryServer(origin, fetcher = globalThis.fetch, versions = [...httpVersions, "2024-11-05"], datasetSource = null) {
   return async function handle(message) {
     const id = message?.id ?? null;
     const reply = (result) => ({ jsonrpc: "2.0", id, ...result });
@@ -65,7 +76,7 @@ export function dictionaryServer(origin, fetcher = globalThis.fetch, versions = 
       });
     }
     if (message.method === "ping") return result({});
-    if (message.method === "tools/list") return result({ tools: listedTools });
+    if (message.method === "tools/list") return result({ tools: datasetSource ? listedTools.map((tool) => ({ ...tool, annotations: { ...tool.annotations, openWorldHint: false } })) : listedTools });
     if (message.method !== "tools/call") return error(-32601, "Method not found");
 
     const { name, arguments: args } = message.params ?? {};
@@ -81,7 +92,7 @@ export function dictionaryServer(origin, fetcher = globalThis.fetch, versions = 
       const response = await fetcher(url, { signal: globalThis.AbortSignal.timeout(10_000), redirect: "error" });
       if (!response.ok) return result({ isError: true, content: content(`Dictionary returned HTTP ${response.status}`) });
       const data = await response.json();
-      return result({ content: content(JSON.stringify({ source: url.href, data })) });
+      return result({ content: content(JSON.stringify({ source: datasetSource ?? url.href, data })) });
     } catch {
       return result({ isError: true, content: content("Dictionary unavailable") });
     }

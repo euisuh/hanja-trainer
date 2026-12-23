@@ -9,6 +9,11 @@ test("exports a multilingual dataset with resolvable references and source attri
   const characters = new Map(data.characters.map((entry) => [entry.key, entry]));
   assert.equal(data.schemaVersion, 1);
   assert.deepEqual(characters.get("一")?.tracks.map(({ track }) => track).sort(), ["cn", "jp", "kr"]);
+  const japanese = (key: string) => characters.get(key)?.tracks.find((entry) => entry.track === "jp");
+  assert.equal(japanese("峠")?.on, null);
+  assert.equal(japanese("梨")?.kun, "なし");
+  const mountainPass = japanese("峠");
+  assert.ok(mountainPass && !Object.hasOwn(mountainPass, "onMissing"));
   assert.ok(Number.isFinite(Date.parse(data.generatedAt)));
   assert.deepEqual(data.licenses.find(({ source }) => source === "KANJIDIC2")?.license, "CC-BY-SA-4.0");
   for (const license of data.licenses) {

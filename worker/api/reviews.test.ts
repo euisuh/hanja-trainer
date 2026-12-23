@@ -7,7 +7,8 @@ import { emitSeedSql, parseSeed } from "../../scripts/seed";
 import { createSessionToken, randomSecret } from "../auth/pin";
 import { ScheduleConflict } from "../db/scheduleConflict";
 import { applyMigrations } from "../test/schema";
-import { exportLearningData, MAX_IMPORT_BYTES } from "./export";
+import { MAX_PROFILE_XP } from "../../shared/session";
+import { importLearningData, exportLearningData, MAX_IMPORT_BYTES } from "./export";
 import { getStats } from "./stats";
 import { createSession } from "./sessions";
 import { parseReviewRequest, submitReview, submitReviewBatch } from "./reviews";
@@ -148,6 +149,21 @@ describe("review and session API", () => {
     }], fixture.env);
     expect(response.status).toBe(503);
     expect(await response.json()).toMatchObject({ error: { code: "schedule_conflict" } });
+  });
+
+  it("rejects excessive XP imports and bounds legacy and keyed session credits", async () => {
+    const { sqlite, env } = setup(); databases.push(sqlite);
+    const backup = await (await exportLearningData(env.DB, 1)).json<{ profile: { xp: number } }>();
+    backup.profile.xp = Number.MAX_SAFE_INTEGER;
+    await expect(importLearningData(env.DB, 1, backup)).rejects.toThrow();
+    expect(sqlite.prepare("SELECT xp FROM profile WHERE id = 1").get()).toEqual({ xp: 0 });
+    backup.profile.xp = MAX_PROFILE_XP - 5;
+    expect((await importLearningData(env.DB, 1, backup)).status).toBe(200);
+    const now = new Date();
+    const session = { mode: "lesson", startedAt: now.toISOString(), endedAt: now.toISOString(), answered: 1, correct: 1, skipped: 0, bestCombo: 1, xp: 10 } as const;
+    expect((await createSession(env.DB, 1, { ...session, sessionId: "xp-cap" }, now)).xp).toBe(MAX_PROFILE_XP);
+    expect((await createSession(env.DB, 1, { ...session, sessionId: "xp-cap" }, now)).todayXp).toBe(10);
+    expect((await createSession(env.DB, 1, session, now)).xp).toBe(MAX_PROFILE_XP);
   });
 
   it("exposes multilingual dictionary entries without a profile session", async () => {

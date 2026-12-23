@@ -199,8 +199,8 @@ export interface KrTrackEntry extends TrackEntryBase {
 
 export interface JpTrackEntry extends TrackEntryBase {
   track: "jp";
-  on: string;
-  kun: string;
+  on: string | null;
+  kun: string | null;
   kanken: string;
   jlpt: string;
 }
@@ -262,7 +262,7 @@ type SeedTrack<T extends TrackEntry> = Omit<T, "characterId"> & {
 
 export type SeedTrackEntry =
   | SeedTrack<KrTrackEntry>
-  | (SeedTrack<JpTrackEntry> & { onMissing?: true; kunMissing?: true })
+  | SeedTrack<JpTrackEntry>
   | SeedTrack<CnTrackEntry>;
 
 export interface SeedCharacterEntry {

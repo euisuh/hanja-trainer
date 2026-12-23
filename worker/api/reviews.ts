@@ -152,7 +152,7 @@ export async function getDueReviews(db: D1Database, profileId: number, tracks: T
       .bind(profileId, ...tracks, now.getTime()),
     db.prepare(`
       SELECT c.key, rs.track, ct.glyph,
-        CASE rs.track WHEN 'kr' THEN ct.kr_reading WHEN 'jp' THEN ct.jp_on ELSE ct.cn_pinyin END AS reading,
+        CASE rs.track WHEN 'kr' THEN ct.kr_reading WHEN 'jp' THEN COALESCE(NULLIF(ct.jp_on, '-'), '') ELSE ct.cn_pinyin END AS reading,
         rs.due, rs.stability
       FROM review_states rs
       JOIN characters c ON c.id = rs.character_id

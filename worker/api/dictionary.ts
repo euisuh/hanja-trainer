@@ -1,17 +1,4 @@
-import { toHiragana } from "../../shared/kana";
-
 import type { Track } from "../../shared/types";
-
-const toneGroups = { a: "āáǎà", e: "ēéěè", i: "īíǐì", o: "ōóǒò", u: "ūúǔù", v: "üǖǘǚǜ" };
-export function normalizeReading(reading: string) {
-  const kana = toHiragana(reading.normalize("NFKC").trim()).replaceAll("-", "");
-  const pinyin = kana.toLowerCase().replace(/u:/gu, "ü");
-  if (!/^[a-züāáǎàēéěèīíǐìōóǒòūúǔùǖǘǚǜ]+[0-5]?$/u.test(pinyin)) return kana;
-  return Object.entries(toneGroups).reduce(
-    (folded, [plain, marked]) => folded.replace(new RegExp(`[${marked}]`, "gu"), plain),
-    pinyin.replace(/[0-5]$/u, ""),
-  );
-}
 
 export async function searchReadings(db: D1Database, reading: string) {
   const katakana = reading.replace(/[ぁ-ゖ]/gu, (kana) => String.fromCharCode(kana.charCodeAt(0) + 0x60));

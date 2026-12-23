@@ -103,9 +103,9 @@ paths:
                         reading:
                           type: string
                         on:
-                          type: string
+                          type: [string, "null"]
                         kun:
-                          type: string
+                          type: [string, "null"]
                         pinyin:
                           type: string
                   sentences:

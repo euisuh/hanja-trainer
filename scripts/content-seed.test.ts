@@ -46,7 +46,7 @@ test("Korean polite endings reject lexical plain forms", () => {
 test("curated character files validate and cross-link", async () => {
   const linked = new Map<string, Set<Track>>();
   for (const [path, expectedCount] of Object.entries(files)) {
-    const document = parseSeed(JSON.parse(await readFile(path, "utf8")) as unknown);
+    const document = parseSeed(JSON.parse(await readFile(path, "utf8")));
     assert.equal(document.characters.length, expectedCount, path);
     assert.ok(document.curriculumUnits?.every((unit) => unit.members.length >= 8 && unit.members.length <= 12), path);
 
@@ -55,8 +55,8 @@ test("curated character files validate and cross-link", async () => {
       for (const entry of character.tracks) {
         tracks.add(entry.track);
         if (entry.track === "jp") {
-          assert.match(entry.on, /^(?:[\p{Script=Katakana}ー・-]+|なし)$/u, `${path}: ${character.key} on`);
-          assert.match(entry.kun, /^(?:[\p{Script=Hiragana}\p{Script=Katakana}ー・-]+|なし)$/u, `${path}: ${character.key} kun`);
+          if (entry.on !== null) assert.match(entry.on, /^(?!-$)[\p{Script=Katakana}ー・-]+$/u, `${path}: ${character.key} on`);
+          if (entry.kun !== null) assert.match(entry.kun, /^(?!-$)[\p{Script=Hiragana}\p{Script=Katakana}ー・-]+$/u, `${path}: ${character.key} kun`);
         }
         if (entry.track === "cn") assert.doesNotMatch(entry.pinyin, /\d/u, `${path}: ${character.key} pinyin`);
       }
@@ -69,7 +69,7 @@ test("curated character files validate and cross-link", async () => {
 
 test("cached audio generation covers every unique character reading", async () => {
   const paths = Object.keys(files);
-  const documents = await Promise.all(paths.map(async (path) => parseSeed(JSON.parse(await readFile(path, "utf8")) as unknown)));
+  const documents = await Promise.all(paths.map(async (path) => parseSeed(JSON.parse(await readFile(path, "utf8")))));
   const entries = buildAudioEntries(documents);
   assert.equal(entries.length, 3866);
   assert.deepEqual(Object.fromEntries(["kr", "jp", "cn"].map((track) => [track, entries.filter((entry) => entry.track === track).length])), {
@@ -79,8 +79,8 @@ test("cached audio generation covers every unique character reading", async () =
   });
   assert.equal(new Set(entries.map((entry) => entry.objectKey)).size, entries.length);
   assert.ok(entries.filter((entry) => entry.track === "jp").every((entry) => (
-    entry.text.length > 0 && entry.text.split("、").every((reading) => reading !== "なし")
-  )), "no synthesized on/kun field is the なし sentinel");
+    entry.text.length > 0 && entry.text.split("、").every((reading) => reading !== "-" && (reading !== "なし" || entry.key === "梨"))
+  )), "speech skips missing readings and keeps the real なし");
   assert.deepEqual(entries.find((entry) => entry.objectKey === "kr/校.mp3"), { key: "校", objectKey: "kr/校.mp3", text: "학교 교", track: "kr" });
   assert.deepEqual(entries.find((entry) => entry.objectKey === "jp/一.mp3"), { key: "一", objectKey: "jp/一.mp3", text: "イチ・イツ、ひと-・ひと-つ", track: "jp" });
   assert.equal(entries.find((entry) => entry.objectKey === "jp/電.mp3")?.text, "デン", "on-only reading");
@@ -96,7 +96,7 @@ test("Japanese JLPT curriculum, Kanken metadata, and variants match the pinned s
     { path: "data/characters/jp-jlpt-n1.json", level: "N1", levelOrd: 5, added: 1232 },
   ];
   const allPaths = Object.keys(files);
-  const documents = await Promise.all(allPaths.map(async (path) => parseSeed(JSON.parse(await readFile(path, "utf8")) as unknown)));
+  const documents = await Promise.all(allPaths.map(async (path) => parseSeed(JSON.parse(await readFile(path, "utf8")))));
   const byPath = new Map(allPaths.map((path, index) => [path, documents[index]]));
   for (const expected of scale) {
     const document = byPath.get(expected.path)!;
@@ -136,7 +136,7 @@ test("Japanese JLPT curriculum, Kanken metadata, and variants match the pinned s
 test("seeded Japanese placement bounds and all-correct estimate reach N1", async () => {
   const jpPaths = Object.keys(files).filter((path) => path.includes("/jp-"));
   let id = 0;
-  const characters: CharacterEntry[] = (await Promise.all(jpPaths.map(async (path) => parseSeed(JSON.parse(await readFile(path, "utf8")) as unknown))))
+  const characters: CharacterEntry[] = (await Promise.all(jpPaths.map(async (path) => parseSeed(JSON.parse(await readFile(path, "utf8"))))))
     .flatMap((document) => document.characters)
     .map((character) => {
       id += 1;
@@ -166,7 +166,7 @@ test("Chinese source counts, HSK 3 membership, units, and variants match the pin
     "341f4d7cc2bfc590abc72c8342c3226d08c297ebda28050853abf0aa9d44f814",
     "re-run refresh-polite-sentences.mjs when the frozen output changes",
   );
-  const documents = await Promise.all(Object.keys(files).map(async (path) => parseSeed(JSON.parse(await readFile(path, "utf8")) as unknown)));
+  const documents = await Promise.all(Object.keys(files).map(async (path) => parseSeed(JSON.parse(await readFile(path, "utf8")))));
   const byPath = new Map(Object.keys(files).map((path, index) => [path, documents[index]]));
   const [hsk1, hsk2, hsk3] = cnPaths.map((path) => byPath.get(path)!);
   const glyphs = (document: typeof hsk1) => document.characters.map((character) => character.tracks.find((track) => track.track === "cn")!.glyph);
@@ -224,7 +224,7 @@ test("Chinese source counts, HSK 3 membership, units, and variants match the pin
 test("seeded Chinese placement bounds and all-correct estimate reach HSK 3", async () => {
   const cnPaths = Object.keys(files).filter((path) => path.includes("/cn-"));
   let id = 0;
-  const characters: CharacterEntry[] = (await Promise.all(cnPaths.map(async (path) => parseSeed(JSON.parse(await readFile(path, "utf8")) as unknown))))
+  const characters: CharacterEntry[] = (await Promise.all(cnPaths.map(async (path) => parseSeed(JSON.parse(await readFile(path, "utf8"))))))
     .flatMap((document) => document.characters)
     .map((character) => {
       id += 1;
@@ -254,7 +254,7 @@ test("Korean grade deltas, cumulative totals, ordinals, and curriculum coverage 
   ];
   const krPaths = Object.keys(files).filter((path) => path.includes("/kr-"));
   const allPaths = Object.keys(files);
-  const documents = await Promise.all(allPaths.map(async (path) => parseSeed(JSON.parse(await readFile(path, "utf8")) as unknown)));
+  const documents = await Promise.all(allPaths.map(async (path) => parseSeed(JSON.parse(await readFile(path, "utf8")))));
   const byPath = new Map(allPaths.map((path, index) => [path, documents[index]]));
   const characters = krPaths.flatMap((path) => byPath.get(path)!.characters);
   assert.equal(new Set(characters.map((character) => character.key)).size, 1000);
@@ -301,7 +301,7 @@ test("Korean grade deltas, cumulative totals, ordinals, and curriculum coverage 
   }
 
   for (const path of krPaths.filter((candidate) => !candidate.endsWith("kr-8geup.json") && !candidate.endsWith("kr-7geup.json"))) {
-    const document = parseSeed(JSON.parse(await readFile(path, "utf8")) as unknown);
+    const document = parseSeed(JSON.parse(await readFile(path, "utf8")));
     const characterKeys = new Set(document.characters.map((character) => character.key));
     const members = document.curriculumUnits?.flatMap((unit) => unit.members.map((member) => member.key)) ?? [];
     assert.equal(members.length, characterKeys.size, `${path} member count`);
@@ -315,7 +315,7 @@ test("Korean grade deltas, cumulative totals, ordinals, and curriculum coverage 
 test("seeded Korean placement bounds and all-correct estimate reach 4급", async () => {
   const krPaths = Object.keys(files).filter((path) => path.includes("/kr-"));
   let id = 0;
-  const characters: CharacterEntry[] = (await Promise.all(krPaths.map(async (path) => parseSeed(JSON.parse(await readFile(path, "utf8")) as unknown))))
+  const characters: CharacterEntry[] = (await Promise.all(krPaths.map(async (path) => parseSeed(JSON.parse(await readFile(path, "utf8"))))))
     .flatMap((document) => document.characters)
     .map((character) => {
       id += 1;
@@ -342,7 +342,7 @@ test("sourced sentence files follow each track's target contract", async () => {
   const trackCounts = new Map<string, Set<Track>>();
   const legacyTrackCounts = new Map<string, Set<Track>>();
   const krWordsByCharacter = new Map<string, string[]>();
-  for (const word of parseWordSeed(JSON.parse(await readFile("data/words/kr-wiktionary.json", "utf8")) as unknown).words) {
+  for (const word of parseWordSeed(JSON.parse(await readFile("data/words/kr-wiktionary.json", "utf8"))).words) {
     for (const key of word.members) krWordsByCharacter.set(key, [...(krWordsByCharacter.get(key) ?? []), word.reading]);
   }
   const sources = await readFile("data/SOURCES.md", "utf8");
@@ -352,10 +352,10 @@ test("sourced sentence files follow each track's target contract", async () => {
   assert.equal(krMappingExceptions.size, exceptionRows.length, "duplicate Korean mapping exception");
   const usedExceptions = new Set<string>();
   const legacyKrKeys = new Set((await Promise.all(["data/characters/kr-8geup.json", "data/characters/kr-7geup.json"].map(async (path) => (
-    parseSeed(JSON.parse(await readFile(path, "utf8")) as unknown).characters.map((character) => character.key)
+    parseSeed(JSON.parse(await readFile(path, "utf8"))).characters.map((character) => character.key)
   )))).flat());
   for (const path of Object.keys(files)) {
-    for (const character of parseSeed(JSON.parse(await readFile(path, "utf8")) as unknown).characters) {
+    for (const character of parseSeed(JSON.parse(await readFile(path, "utf8"))).characters) {
       const tracks = trackCounts.get(character.key) ?? new Set<Track>();
       for (const entry of character.tracks) {
         glyphs.set(`${character.key}:${entry.track}`, entry.glyph);
@@ -374,7 +374,7 @@ test("sourced sentence files follow each track's target contract", async () => {
   for (const name of await readdir("data/sentences")) {
     if (!name.endsWith(".json")) continue;
     const sentencePath = `data/sentences/${name}`;
-    const document = parseSentenceSeed(JSON.parse(await readFile(sentencePath, "utf8")) as unknown);
+    const document = parseSentenceSeed(JSON.parse(await readFile(sentencePath, "utf8")));
     for (const entry of document.sentences) {
       const glyph = glyphs.get(`${entry.characterKey}:${entry.track}`);
       assert.ok(glyph, `${sentencePath}: unknown ${entry.characterKey}:${entry.track}`);
@@ -444,27 +444,27 @@ test("sourced sentence files follow each track's target contract", async () => {
 
 test("Korean sentence gap ledger names every uncovered character exactly once", async () => {
   const krPaths = Object.keys(files).filter((path) => path.includes("/kr-"));
-  const characterKeys = (await Promise.all(krPaths.map(async (path) => parseSeed(JSON.parse(await readFile(path, "utf8")) as unknown))))
+  const characterKeys = (await Promise.all(krPaths.map(async (path) => parseSeed(JSON.parse(await readFile(path, "utf8"))))))
     .flatMap((document) => document.characters.map((character) => character.key));
-  const coveredKeys = new Set((await Promise.all(krPaths.map(async (path) => parseSentenceSeed(JSON.parse(await readFile(path.replace("/characters/", "/sentences/"), "utf8")) as unknown))))
+  const coveredKeys = new Set((await Promise.all(krPaths.map(async (path) => parseSentenceSeed(JSON.parse(await readFile(path.replace("/characters/", "/sentences/"), "utf8"))))))
     .flatMap((document) => document.sentences.map((sentence) => sentence.characterKey)));
   const expected = characterKeys.filter((key) => !coveredKeys.has(key)).sort();
   const sources = await readFile("data/SOURCES.md", "utf8");
   const gapSection = sources.slice(sources.indexOf("### Remaining Korean gaps"), sources.indexOf("## Past-paper sourcing position"));
-  const documented = [...gapSection.matchAll(/^\| ([^|]+) \|/gmu)]
+  const documented = gapSection.matchAll(/^\| ([^|]+) \|/gmu)
     .map((match) => match[1].trim())
     .filter((key) => key !== "Character" && key !== "---")
-    .sort();
+    .toArray().sort();
 
   assert.deepEqual(documented, expected);
 });
 
 test("compounds are sourced and contain only seeded same-track members", async () => {
-  const characters = (await Promise.all(Object.keys(files).map(async (path) => parseSeed(JSON.parse(await readFile(path, "utf8")) as unknown))))
+  const characters = (await Promise.all(Object.keys(files).map(async (path) => parseSeed(JSON.parse(await readFile(path, "utf8"))))))
     .flatMap((document) => document.characters);
   const byTrackKey = new Map(characters.flatMap((character) => character.tracks.map((entry) => [`${entry.track}:${character.key}`, { character, track: entry }] as const)));
   const wordPaths = (await readdir("data/words")).filter((name) => name.endsWith(".json")).map((name) => `data/words/${name}`).sort();
-  const documents = await Promise.all(wordPaths.map(async (path) => parseWordSeed(JSON.parse(await readFile(path, "utf8")) as unknown)));
+  const documents = await Promise.all(wordPaths.map(async (path) => parseWordSeed(JSON.parse(await readFile(path, "utf8")))));
   const words = documents.flatMap((document) => document.words);
   const sources = await readFile("data/SOURCES.md", "utf8");
 
@@ -483,7 +483,7 @@ test("compounds are sourced and contain only seeded same-track members", async (
   try {
     // Deliberately isolate character/word seed SQL from unrelated application migrations.
     for (const migration of ["0001_init.sql", "0002_fsrs.sql", "0003_sessions.sql", "0010_words.sql", "0015_curriculum_unit_level_ord.sql"]) sqlite.exec(await readFile(`migrations/${migration}`, "utf8"));
-    for (const path of Object.keys(files)) sqlite.exec(emitSeedSql(parseSeed(JSON.parse(await readFile(path, "utf8")) as unknown)));
+    for (const path of Object.keys(files)) sqlite.exec(emitSeedSql(parseSeed(JSON.parse(await readFile(path, "utf8")))));
     const sql = documents.map(emitWordSeedSql).join("\n");
     sqlite.exec(sql);
     sqlite.exec(sql);
@@ -500,13 +500,13 @@ test("full content seed loads cleanly and is idempotent", async () => {
   try {
     applyMigrations(sqlite);
     const characterSql = await Promise.all(Object.keys(files).map(async (path) => (
-      emitSeedSql(parseSeed(JSON.parse(await readFile(path, "utf8")) as unknown))
+      emitSeedSql(parseSeed(JSON.parse(await readFile(path, "utf8"))))
     )));
     const sentenceSql = await Promise.all((await readdir("data/sentences")).filter((name) => name.endsWith(".json")).map(async (name) => (
-      emitSentenceSeedSql(parseSentenceSeed(JSON.parse(await readFile(`data/sentences/${name}`, "utf8")) as unknown))
+      emitSentenceSeedSql(parseSentenceSeed(JSON.parse(await readFile(`data/sentences/${name}`, "utf8"))))
     )));
     const wordSql = await Promise.all((await readdir("data/words")).filter((name) => name.endsWith(".json")).map(async (name) => (
-      emitWordSeedSql(parseWordSeed(JSON.parse(await readFile(`data/words/${name}`, "utf8")) as unknown))
+      emitWordSeedSql(parseWordSeed(JSON.parse(await readFile(`data/words/${name}`, "utf8"))))
     )));
     const sql = [...characterSql, ...sentenceSql, ...wordSql].join("\n");
     sqlite.exec(sql);

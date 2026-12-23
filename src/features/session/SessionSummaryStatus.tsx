@@ -1,21 +1,25 @@
+import { useState } from "react";
+import { shareBackup } from "../../platform/shareBackup";
 import { Link } from "react-router-dom";
 import { useActiveProfile } from "../profile/ProfileContext";
 import { discardRejectedSummaries, exportPendingSummaries, exportRejectedSummaries, useSessionSummaryStatus } from "./useSessionSummary";
 
 export function SessionSummaryStatus() {
+  const [exportFailed, setExportFailed] = useState(false);
   const { id: profileId } = useActiveProfile();
   const { errorCode, pendingCount, pendingFailed, rejectedCount, retry, storageFailed } = useSessionSummaryStatus();
   if (pendingCount === 0 && rejectedCount === 0) return null;
 
   const quotaReached = errorCode === "demo_quota";
 
-  function downloadRecords(includePending = false) {
-    const url = URL.createObjectURL(new Blob([includePending ? exportPendingSummaries(profileId) : exportRejectedSummaries(profileId)], { type: "application/json" }));
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = `hanja-${includePending ? "pending" : "rejected"}-session-summaries-${profileId}.json`;
-    link.click();
-    URL.revokeObjectURL(url);
+  async function downloadRecords(includePending = false) {
+    setExportFailed(false);
+    try {
+      const records = includePending ? exportPendingSummaries(profileId) : exportRejectedSummaries(profileId);
+      await shareBackup(records, `hanja-${includePending ? "pending" : "rejected"}-session-summaries-${profileId}.json`);
+    } catch {
+      setExportFailed(true);
+    }
   }
 
   function discardRejected() {
@@ -25,7 +29,8 @@ export function SessionSummaryStatus() {
   return (
     <aside aria-live="polite" className="review-sync-status session-summary-status" role="status">
       <span>
-        {storageFailed && "기기에 저장할 수 없습니다. 페이지를 닫기 전에 미저장 학습 결과을 내보내세요. "}
+        {exportFailed && "기록을 내보내지 못했습니다. 다시 시도해 주세요. "}
+      {storageFailed && "기기에 저장할 수 없습니다. 페이지를 닫기 전에 미저장 학습 결과을 내보내세요. "}
         {quotaReached && "게스트 저장 한도에 도달했습니다. " }
         {!quotaReached && pendingCount > 0 && (pendingFailed ? `학습 결과를 저장하지 못했습니다 · ${pendingCount}` : `학습 결과 저장 중 · ${pendingCount}`)}
         {pendingCount > 0 && rejectedCount > 0 && " "}

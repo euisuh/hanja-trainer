@@ -1,3 +1,4 @@
+import { normalizeReading } from "../../shared/dictionary-mcp.mjs";
 import { dictionaryServer, httpVersions, type JsonValue } from "../../shared/dictionary-mcp.mjs";
 /* oxlint-disable anti-slop/no-unknown-parameters, anti-slop/no-runtime-typeof, anti-slop/require-safety-comment-for-type-assertion, anti-slop/no-unsafe-dictionary-type, anti-slop/no-conditional-empty-object-spread -- Existing request router predates changed-file lint; conversation route follows its established validation contract. */
 import { TRACKS, type Track } from "../../shared/types";
@@ -17,7 +18,7 @@ import { createProfile, deleteProfile, ProfileError, renameProfile } from "./pro
 import { getConversationProgress, getConversationSession, getConversationUnit, getConversationUnits, getDueConversationChunks, parseConversationCheckin, saveConversationCheckin } from "./conversation";
 import { getConversationStats } from "./conversationStats";
 import { consumeDemoWrite, createDemoSession, touchGuest } from "./demo";
-import { characterCompounds, charactersAtLevel, normalizeReading, searchReadings } from "./dictionary";
+import { characterCompounds, charactersAtLevel, searchReadings } from "./dictionary";
 import { getCharacter } from "../db/characters";
 import { ScheduleConflict } from "../db/scheduleConflict";
 import type { PublicProfile } from "../../shared/api";
