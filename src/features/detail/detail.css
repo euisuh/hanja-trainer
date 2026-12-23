@@ -95,3 +95,7 @@
   .detail-hero { width: 100%; flex-basis: 100%; }
   .detail-tracks { grid-template-columns: 1fr; }
 }
+
+.track-panel__correction {
+  word-break: keep-all;
+}

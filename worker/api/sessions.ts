@@ -1,3 +1,4 @@
+import { MAX_PROFILE_XP } from "../../shared/session";
 /* oxlint-disable anti-slop/no-chained-type-assertions, anti-slop/no-known-value-widening, anti-slop/require-safety-comment-for-type-assertion -- Existing D1 row mapping predates changed-file lint; rows come from fixed SELECT column lists. */
 import type { CreateSessionRequest, ProfileResponse } from "../../shared/api";
 import { TRACKS } from "../../shared/types";
@@ -197,7 +198,7 @@ export async function createSession(db: D1Database, profileId: number, input: Cr
       INSERT INTO sessions (profile_id, mode, started_at, ended_at, answered, correct, skipped, best_combo, xp)
       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
       `).bind(...values),
-      db.prepare("UPDATE profile SET xp = xp + ?1, updated_at = ?2 WHERE id = ?3").bind(input.xp, now.getTime(), profileId),
+      db.prepare("UPDATE profile SET xp = MIN(?4, MIN(xp, ?4) + ?1), updated_at = ?2 WHERE id = ?3").bind(input.xp, now.getTime(), profileId, MAX_PROFILE_XP),
     ]);
   }
   return getProfile(db, profileId, now);

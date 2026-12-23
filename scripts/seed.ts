@@ -121,8 +121,8 @@ function seedTrack(value: unknown, path: string, key: string, variants: Partial<
     return {
       ...base,
       track: "jp",
-      on: string(input.on, `${path}.on`),
-      kun: string(input.kun, `${path}.kun`),
+      on: input.on === null ? null : string(input.on, `${path}.on`),
+      kun: input.kun === null ? null : string(input.kun, `${path}.kun`),
       kanken: string(input.kanken, `${path}.kanken`),
       jlpt: level,
     };
@@ -296,7 +296,7 @@ export function emitSeedSql(document: SeedDocument): string {
       const values = itemTrack.track === "kr"
         ? [itemTrack.reading, itemTrack.level, null, null, null, null, null, null, null, null]
         : itemTrack.track === "jp"
-          ? [null, null, itemTrack.on, itemTrack.kun, itemTrack.kanken, itemTrack.jlpt, null, null, null, null]
+          ? [null, null, itemTrack.on ?? "-", itemTrack.kun ?? "-", itemTrack.kanken, itemTrack.jlpt, null, null, null, null]
           : [null, null, null, null, null, null, itemTrack.pinyin, itemTrack.meaning, itemTrack.hsk, itemTrack.tier];
       sql.push(`INSERT INTO character_tracks (character_id, track, glyph, kr_reading, kr_level, jp_on, jp_kun, jp_kanken, jp_jlpt, cn_pinyin, cn_meaning, cn_hsk, cn_tier, level_ord) VALUES ((SELECT id FROM characters WHERE key=${quote(item.key)}), ${quote(itemTrack.track)}, ${quote(itemTrack.glyph)}, ${values.map(nullable).join(", ")}, ${itemTrack.levelOrd}) ON CONFLICT(character_id, track) DO UPDATE SET glyph=excluded.glyph, kr_reading=excluded.kr_reading, kr_level=excluded.kr_level, jp_on=excluded.jp_on, jp_kun=excluded.jp_kun, jp_kanken=excluded.jp_kanken, jp_jlpt=excluded.jp_jlpt, cn_pinyin=excluded.cn_pinyin, cn_meaning=excluded.cn_meaning, cn_hsk=excluded.cn_hsk, cn_tier=excluded.cn_tier, level_ord=excluded.level_ord;`);
       for (const example of itemTrack.sentences ?? []) {
@@ -306,6 +306,9 @@ export function emitSeedSql(document: SeedDocument): string {
   }
   for (const unit of document.curriculumUnits ?? []) {
     sql.push(`INSERT INTO curriculum_units (track, level, level_ord, ord, title, subtitle) VALUES (${quote(unit.track)}, ${quote(unit.level)}, ${curriculumLevelOrd(document, unit)}, ${unit.ord}, ${quote(unit.title)}, ${quote(unit.subtitle)}) ON CONFLICT(track, level, ord) DO UPDATE SET level_ord=excluded.level_ord, title=excluded.title, subtitle=excluded.subtitle;`);
+    // Drop members the JSON no longer lists, but keep ones a learner already completed (FK to completion rows).
+    const unitId = `(SELECT id FROM curriculum_units WHERE track=${quote(unit.track)} AND level=${quote(unit.level)} AND ord=${unit.ord})`;
+    sql.push(`DELETE FROM curriculum_unit_members WHERE unit_id=${unitId} AND character_id NOT IN (SELECT id FROM characters WHERE key IN (${unit.members.map((member) => quote(member.key)).join(", ") || "''"})) AND NOT EXISTS (SELECT 1 FROM curriculum_unit_completion_members c WHERE c.unit_id=curriculum_unit_members.unit_id AND c.character_id=curriculum_unit_members.character_id);`);
     for (const member of unit.members) {
       sql.push(`INSERT INTO curriculum_unit_members (unit_id, character_id, ord) VALUES ((SELECT id FROM curriculum_units WHERE track=${quote(unit.track)} AND level=${quote(unit.level)} AND ord=${unit.ord}), (SELECT id FROM characters WHERE key=${quote(member.key)}), ${member.ord}) ON CONFLICT(unit_id, character_id) DO UPDATE SET ord=excluded.ord;`);
     }
@@ -329,6 +332,13 @@ export function emitWordSeedSql(document: SeedWordDocument): string {
     word.members.forEach((key, position) => sql.push(`INSERT INTO word_members (word_id, character_id, position) VALUES ((SELECT id FROM words WHERE ${identity}), (SELECT id FROM characters WHERE key=${quote(key)}), ${position});`));
   }
   return `${sql.join("\n")}\n`;
+}
+
+// Remove words no longer in any seed file. Pass every word document of the run: a partial list deletes the rest.
+export function emitWordPruneSql(documents: SeedWordDocument[]): string {
+  const identities = documents.flatMap(({ words }) => words.map((word) => `(${quote(word.track)}, ${quote(word.glyph)}, ${quote(word.reading)})`));
+  if (identities.length === 0) return "";
+  return `DELETE FROM words WHERE (track, glyph, reading) NOT IN (VALUES ${identities.join(", ")});\n`;
 }
 
 function conversationUnitId(ord: number): string {
@@ -386,17 +396,24 @@ async function main(): Promise<void> {
   const config = args.find((arg) => arg.startsWith("--config="));
   const files = args.filter((arg) => !arg.startsWith("--"));
   const paths = files.length > 0 ? files : ["data/characters.sample.json"];
+  const wordDocuments: SeedWordDocument[] = [];
   const documents = await Promise.all(paths.map(async (path) => {
     const value = JSON.parse(await readFile(path, "utf8")) as unknown;
     const isDocument = typeof value === "object" && value !== null;
     if (isDocument && "sentences" in value) return emitSentenceSeedSql(parseSentenceSeed(value));
-    if (isDocument && "words" in value) return emitWordSeedSql(parseWordSeed(value));
+    if (isDocument && "words" in value) {
+      const parsed = parseWordSeed(value);
+      wordDocuments.push(parsed);
+      return emitWordSeedSql(parsed);
+    }
     if (isDocument && ("chunks" in value || "scenes" in value)) return emitConversationSeedSql(parseConversationSeed(value));
     return emitSeedSql(parseSeed(value));
   }));
   const directory = await mkdtemp(join(tmpdir(), "hanja-seed-"));
   const sqlPath = join(directory, "seed.sql");
   try {
+    // --prune: deploy passes all word files, so words dropped from the JSON leave live D1 too.
+    if (args.includes("--prune")) documents.push(emitWordPruneSql(wordDocuments));
     await writeFile(sqlPath, documents.join("\n"));
     const result = spawnSync(process.platform === "win32" ? "npx.cmd" : "npx", ["wrangler", "d1", "execute", "DB", mode, "--file", sqlPath, ...(config ? [config] : [])], { stdio: "inherit" });
     if (result.error) throw result.error;

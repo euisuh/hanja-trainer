@@ -1,3 +1,4 @@
+import { MAX_PROFILE_XP } from "../../shared/session";
 import { S_MAX, S_MIN } from "ts-fsrs";
 import { TRACKS } from "../../shared/types";
 import { PinError } from "../auth/pin";
@@ -86,6 +87,12 @@ const MAX_TIMESTAMP = 253_402_300_799_999;
 const MAX_INTERVAL = 36_500;
 const intervalFields = new Set("elapsed_days scheduled_days scheduled_days_before scheduled_days_after".split(" "));
 const realFields = new Set(["stability", "difficulty", "accuracy"]);
+
+const MAX_IMPORT_STATEMENTS = 900;
+
+function tooLarge(): never {
+  throw new PinError(413, "import_too_large", "Backup needs too many database statements for one import");
+}
 
 function invalidImport(): never {
   throw new PinError(400, "invalid_import", "Invalid backup or required curriculum content is missing");
@@ -229,7 +236,7 @@ export async function importLearningData(db: D1Database, profileId: number, valu
   const goal = profile.daily_goal;
   const timezone = profile.timezone;
   // oxlint-disable-next-line anti-slop/no-runtime-typeof -- Validate exported settings before binding them.
-  if (typeof xp !== "number" || !Number.isSafeInteger(xp) || xp < 0 || typeof timezone !== "string" || timezone.length > 100) invalidImport();
+  if (typeof xp !== "number" || !Number.isSafeInteger(xp) || xp < 0 || xp > MAX_PROFILE_XP || typeof timezone !== "string" || timezone.length > 100) invalidImport();
   try { new Intl.DateTimeFormat("en", { timeZone: timezone }); } catch { invalidImport(); }
   // oxlint-disable-next-line anti-slop/no-runtime-typeof -- Validate exported settings before binding them.
   if (typeof profile.enabled_tracks !== "string") invalidImport();
@@ -250,9 +257,12 @@ export async function importLearningData(db: D1Database, profileId: number, valu
       onboarded_at = COALESCE(MAX(onboarded_at, ?6), onboarded_at, ?6) WHERE id = ?1`)
       .bind(profileId, onyomi_script, theme, sound_mode, appearance, onboarded_at));
   }
+  // Workers Paid allows 1000 queries per call; Free allows 50 and cannot restore large backups.
+  if (statements.length > MAX_IMPORT_STATEMENTS) tooLarge();
   try { await db.batch(statements); }
   catch (caught) {
     if (caught instanceof Error && /constraint failed/iu.test(caught.message)) invalidImport();
+    if (caught instanceof Error && /too many (api|sql|quer)/iu.test(caught.message)) tooLarge();
     throw caught;
   }
   return Response.json({ imported: true });

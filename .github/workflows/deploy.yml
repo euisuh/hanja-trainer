@@ -29,6 +29,9 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
         run: |
+          npm run check:production-pin
           npx --no-install wrangler d1 migrations apply DB --remote --config wrangler.production.jsonc
+          # Upserts plus --prune: live D1 words and unit members follow the seed JSON baked into the snapshot.
+          npx --no-install tsx scripts/seed.ts --remote --prune --config=wrangler.production.jsonc data/characters/*.json data/sentences/*.json data/words/*.json data/conversation/unit-*.json
           npx --no-install wrangler deploy --config wrangler.production.jsonc
       - run: node scripts/smoke-prod.mjs

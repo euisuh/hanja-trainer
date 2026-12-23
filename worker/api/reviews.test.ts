@@ -7,7 +7,8 @@ import { emitSeedSql, parseSeed } from "../../scripts/seed";
 import { createSessionToken, randomSecret } from "../auth/pin";
 import { ScheduleConflict } from "../db/scheduleConflict";
 import { applyMigrations } from "../test/schema";
-import { exportLearningData, MAX_IMPORT_BYTES } from "./export";
+import { MAX_PROFILE_XP } from "../../shared/session";
+import { importLearningData, exportLearningData, MAX_IMPORT_BYTES } from "./export";
 import { getStats } from "./stats";
 import { createSession } from "./sessions";
 import { parseReviewRequest, submitReview, submitReviewBatch } from "./reviews";
@@ -150,6 +151,21 @@ describe("review and session API", () => {
     expect(await response.json()).toMatchObject({ error: { code: "schedule_conflict" } });
   });
 
+  it("rejects excessive XP imports and bounds legacy and keyed session credits", async () => {
+    const { sqlite, env } = setup(); databases.push(sqlite);
+    const backup = await (await exportLearningData(env.DB, 1)).json<{ profile: { xp: number } }>();
+    backup.profile.xp = Number.MAX_SAFE_INTEGER;
+    await expect(importLearningData(env.DB, 1, backup)).rejects.toThrow();
+    expect(sqlite.prepare("SELECT xp FROM profile WHERE id = 1").get()).toEqual({ xp: 0 });
+    backup.profile.xp = MAX_PROFILE_XP - 5;
+    expect((await importLearningData(env.DB, 1, backup)).status).toBe(200);
+    const now = new Date();
+    const session = { mode: "lesson", startedAt: now.toISOString(), endedAt: now.toISOString(), answered: 1, correct: 1, skipped: 0, bestCombo: 1, xp: 10 } as const;
+    expect((await createSession(env.DB, 1, { ...session, sessionId: "xp-cap" }, now)).xp).toBe(MAX_PROFILE_XP);
+    expect((await createSession(env.DB, 1, { ...session, sessionId: "xp-cap" }, now)).todayXp).toBe(10);
+    expect((await createSession(env.DB, 1, session, now)).xp).toBe(MAX_PROFILE_XP);
+  });
+
   it("exposes multilingual dictionary entries without a profile session", async () => {
     const fixture = setup(); databases.push(fixture.sqlite);
     fixture.sqlite.prepare("UPDATE profile SET pin_hash = 'locked' WHERE id = 1").run();
@@ -165,7 +181,7 @@ describe("review and session API", () => {
 
   it("backfills normalized readings for deployed curriculum rows", async () => {
     const sqlite = new DatabaseSync(":memory:"); databases.push(sqlite);
-    for (const name of ["0001_init", "0013_sentence_readings", "0015_curriculum_unit_level_ord"]) {
+    for (const name of ["0001_init", "0008_unit_test_out", "0013_sentence_readings", "0015_curriculum_unit_level_ord"]) {
       sqlite.exec(readFileSync(`migrations/${name}.sql`, "utf8"));
     }
     sqlite.exec(emitSeedSql(parseSeed(JSON.parse(readFileSync("data/characters/kr-4geup.json", "utf8")) as unknown)));
@@ -182,6 +198,27 @@ describe("review and session API", () => {
     const env = dictionaryTestEnv(sqlite, { bindingCalls: 0, statements: 0 });
     const response = await routeApiRequest(new Request("https://test/api/v1/search?reading=적"), env);
     expect(await response.json()).toMatchObject({ characters: expect.arrayContaining([expect.objectContaining({ key: "籍" })]) });
+  });
+
+  it("does not cache dictionary error responses", async () => {
+    const { sqlite, env } = setup(); databases.push(sqlite);
+    for (const [path, status] of [["/api/v1/characters/%E9%BE%98%E9%BE%98", 404], ["/api/v1/characters/%E0%A4%A", 400], ["/api/v1/characters?track=jp", 400]] as const) {
+      const response = await routeApiRequest(new Request(`https://test${path}`), env);
+      expect(response.status).toBe(status);
+      expect(response.headers.get("cache-control")).toBe("no-store");
+      expect(response.headers.get("access-control-allow-origin")).toBe("*");
+    }
+  });
+
+  it("removes the old missing-reading marker from search while preserving 梨", async () => {
+    const { sqlite, env } = setup(); databases.push(sqlite);
+    sqlite.exec(emitSeedSql(parseSeed(JSON.parse(readFileSync("data/characters/jp-jlpt-n1.json", "utf8")) as unknown)));
+    sqlite.exec(`UPDATE character_tracks SET jp_kun = 'なし' WHERE track = 'jp' AND glyph = '一';`);
+    sqlite.exec(readFileSync("migrations/0037_explicit_missing_japanese_readings.sql", "utf8"));
+    const response = await routeApiRequest(new Request("https://test/api/v1/search?reading=なし"), env);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ characters: [{ key: "梨" }] });
+    expect(sqlite.prepare("SELECT jp_kun FROM character_tracks WHERE track = 'jp' AND glyph = '一'").get()).toEqual({ jp_kun: "-" });
   });
 
   it("searches kana readings and lists attributed compounds without a profile", async () => {
@@ -203,9 +240,9 @@ describe("review and session API", () => {
     const query = prepare.mock.calls[0][0];
     const plan = sqlite.prepare(`EXPLAIN QUERY PLAN ${query}`).all("がく", "ガク");
     expect(plan.some(({ detail }) => String(detail).includes("idx_reading_index_normalized"))).toBe(true);
-    expect(await (await get("search?reading=が")).json()).toEqual({ characters: [] });
+    expect(await (await get("search?reading=が")).json()).toEqual({ characters: [], nextAfter: null });
     expect((await get("search")).status).toBe(400);
-    expect(await (await get("search?reading=gaku")).json()).toEqual({ characters: [] });
+    expect(await (await get("search?reading=gaku")).json()).toEqual({ characters: [], nextAfter: null });
     expect(await (await get("characters/一/compounds")).json()).toMatchObject({
       compounds: [{ track: "jp", glyph: "一一", sourceUrl: "https://example.test/source" }],
     });

@@ -199,8 +199,8 @@ export interface KrTrackEntry extends TrackEntryBase {
 
 export interface JpTrackEntry extends TrackEntryBase {
   track: "jp";
-  on: string;
-  kun: string;
+  on: string | null;
+  kun: string | null;
   kanken: string;
   jlpt: string;
 }

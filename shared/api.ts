@@ -114,7 +114,7 @@ export type UnitStudyResponse = {
 
 export type SessionMode = "lesson" | "review" | "level-review" | "placement";
 export type SessionOption = { label: string };
-export type SessionCompareEntry = { glyph: string; reading: string; levelBadge: string };
+export type SessionCompareEntry = { glyph: string; reading: string; kun?: string; levelBadge: string };
 
 export type SessionCard = {
   kind: "reading" | "meaning" | "kun" | "compare" | "word";

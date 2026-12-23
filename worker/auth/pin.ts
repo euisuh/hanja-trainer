@@ -294,7 +294,7 @@ async function adminCanAuthenticate(db: D1Database, record: PinRecord): Promise<
   return count?.count === 1;
 }
 
-export async function resolveSession(db: D1Database, credentials: SessionCredentials, now: number): Promise<PinRecord | null> {
+export async function resolveSession(db: D1Database, credentials: SessionCredentials, now: number, requirePin = false): Promise<PinRecord | null> {
   // Any Authorization header is a bearer attempt: it never falls back to the
   // cookie or to the lone PIN-less profile, so a bad token is always rejected.
   const bearer = credentials.authorization !== null;
@@ -302,11 +302,11 @@ export async function resolveSession(db: D1Database, credentials: SessionCredent
   const parsed = cookiePayload(token);
   if (parsed) {
     const record = await findPinRecord(db, parsed.profileId);
-    if (record && await verifyPinSession(record, token, now) && await adminCanAuthenticate(db, record)
+    if (record && (!requirePin || record.pin_hash || record.is_demo || !record.is_admin) && await verifyPinSession(record, token, now) && await adminCanAuthenticate(db, record)
       // Guests die when idle or too old even if the lazy purge has not run yet.
       && !(record.is_demo && guestExpired(record, now))) return record;
   }
-  if (bearer) return null;
+  if (bearer || requirePin) return null;
   // A lone PIN-less profile preserves the original single-profile experience.
   // Two or more profiles always require an explicit, signed selection.
   const only = await readOnlyProfile(db);

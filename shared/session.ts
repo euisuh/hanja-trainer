@@ -1,6 +1,8 @@
 /* oxlint-disable anti-slop/no-unknown-parameters, anti-slop/no-unsafe-dictionary-type, anti-slop/no-runtime-typeof, anti-slop/require-safety-comment-for-type-assertion -- Session summaries cross the HTTP and browser storage trust boundaries here. */
 import type { CreateSessionRequest } from "./api";
 
+export const MAX_PROFILE_XP = 1_000_000_000_000;
+
 export const MIN_SESSION_TIMESTAMP = Date.UTC(2020, 0, 1);
 export const MAX_SESSION_CLOCK_SKEW_MS = 5 * 60_000;
 

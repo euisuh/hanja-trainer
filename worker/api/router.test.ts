@@ -74,6 +74,48 @@ describe("cross-site API writes", () => {
     expect(await response.json()).toMatchObject({ error: { code: "body_too_large" } });
   });
 
+  it("blocks public access and explicit selection of a PIN-less production administrator", async () => {
+    const fixture = setup(); databases.push(fixture.sqlite);
+    const selection = () => jsonRequest("/api/profiles/select", "POST", { profileId: 1 });
+    const previous = cookie(await routeApiRequest(selection(), fixture.env));
+    const env = { ...fixture.env, REQUIRE_PIN: "true", ALLOW_PROFILE_LIST: "false" };
+
+    expect((await routeApiRequest(request("/api/profile", "GET"), env)).status).toBe(401);
+    expect((await routeApiRequest(request("/api/profile", "GET", { cookie: previous }), env)).status).toBe(401);
+    expect((await routeApiRequest(selection(), env)).status).toBe(401);
+    const guest = await routeApiRequest(jsonRequest("/api/demo/session", "POST", {}), env);
+    expect(guest.status).toBe(200);
+    expect((await routeApiRequest(request("/api/profile", "GET", { cookie: cookie(guest) }), env)).status).toBe(200);
+  });
+
+  it("bootstraps the owner under Access before enabling the production PIN requirement", async () => {
+    const fixture = setup(); databases.push(fixture.sqlite);
+    const production = { ...fixture.env, REQUIRE_PIN: "true", ALLOW_PROFILE_LIST: "false" };
+    const setupPin = () => jsonRequest("/api/pin", "POST", { pin: "1234" }, { "x-hanja-profile-id": "1" });
+    expect((await routeApiRequest(setupPin(), production)).status).toBe(401);
+    // The operator deploys the setup config behind Access, then re-enables the public guard.
+    expect((await routeApiRequest(setupPin(), fixture.env)).status).toBe(200);
+    const unlock = await routeApiRequest(jsonRequest("/api/pin/unlock", "POST", { profileId: 1, pin: "1234" }), production);
+    expect(unlock.status).toBe(200);
+    expect((await routeApiRequest(request("/api/profile", "GET", { cookie: cookie(unlock) }), production)).status).toBe(200);
+  });
+
+  it("rate-limits by endpoint and IP before parsing credentials", async () => {
+    const fixture = setup(); databases.push(fixture.sqlite);
+    const keys: string[] = [];
+    const env = { ...fixture.env, PIN_LIMIT: { limit: async ({ key }: { key: string }) => {
+      keys.push(key);
+      return { success: false };
+    } } };
+    const ip = "192.0.2.10";
+    for (const path of ["/api/pin/unlock", "/api/pin/recover"]) {
+      const response = await routeApiRequest(request(path, "POST", { "cf-connecting-ip": ip }), env);
+      expect(response.status).toBe(429);
+      expect(response.headers.get("retry-after")).toBe("60");
+    }
+    expect(keys).toEqual([`/api/pin/unlock:${ip}`, `/api/pin/recover:${ip}`]);
+  });
+
   it("rejects cross-site browser writes", async () => {
     const fixture = setup(); databases.push(fixture.sqlite);
     for (const path of ["/api/reviews", "/api/reviews/batch"]) {
@@ -105,6 +147,41 @@ describe("cross-site API writes", () => {
     const fixture = setup(); databases.push(fixture.sqlite);
     expect((await routeApiRequest(request("/api/stats", "GET", { "sec-fetch-site": "cross-site" }), fixture.env)).status).not.toBe(403);
     expect((await routeApiRequest(request("/api/stats", "HEAD", { "sec-fetch-site": "cross-site" }), fixture.env)).status).not.toBe(403);
+  });
+});
+
+describe("dictionary API", () => {
+  const databases: DatabaseSync[] = [];
+  // SAFETY: the route only calls limit() on this binding.
+  const limiter: RateLimit = { limit: async () => ({ success: true }) };
+  afterEach(() => { for (const database of databases.splice(0)) database.close(); });
+
+  it("answers HEAD on public dictionary routes", async () => {
+    const fixture = setup(); databases.push(fixture.sqlite);
+    fixture.env.DICTIONARY_LIMIT = limiter;
+    for (const path of ["/api/v1/search?reading=gaku", "/api/v1/characters?track=jp&level=N5"]) {
+      const response = await routeApiRequest(request(path, "HEAD"), fixture.env);
+      expect(response.status, path).toBe(200);
+      expect(response.headers.get("access-control-allow-origin")).toBe("*");
+    }
+  });
+
+  it("returns 404 for unknown keys, including compounds", async () => {
+    const fixture = setup(); databases.push(fixture.sqlite);
+    fixture.env.DICTIONARY_LIMIT = limiter;
+    for (const path of ["/api/v1/characters/%F0%A0%80%80", "/api/v1/characters/%F0%A0%80%80/compounds"]) {
+      expect((await routeApiRequest(request(path, "GET"), fixture.env)).status, path).toBe(404);
+    }
+  });
+
+  it("resolves a glyph to its canonical key", async () => {
+    const fixture = setup(); databases.push(fixture.sqlite);
+    fixture.env.DICTIONARY_LIMIT = limiter;
+    fixture.sqlite.exec(`INSERT INTO characters (id, key, meaning_en, meaning_ko, variants, stroke_count) VALUES (1, '學', 'study', '배울 학', '[]', 16);
+      INSERT INTO character_tracks (character_id, track, glyph, kr_reading, kr_level, level_ord) VALUES (1, 'kr', '學', '학', '8급', 1), (1, 'jp', '学', NULL, NULL, 1);`);
+    const response = await routeApiRequest(request(`/api/v1/characters/${encodeURIComponent("学")}/compounds`, "GET"), fixture.env);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ compounds: [] });
   });
 });
 

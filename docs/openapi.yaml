@@ -103,9 +103,9 @@ paths:
                         reading:
                           type: string
                         on:
-                          type: string
+                          type: [string, "null"]
                         kun:
-                          type: string
+                          type: [string, "null"]
                         pinyin:
                           type: string
                   sentences:
@@ -145,9 +145,14 @@ paths:
             minLength: 1
             maxLength: 80
           example: がく
+        - name: after
+          in: query
+          required: false
+          description: Pass the previous response's nextAfter to fetch the next page.
+          schema: { type: string, maxLength: 16 }
       responses:
         '200':
-          description: Up to 50 matches ordered by canonical key
+          description: Up to 50 matches ordered by canonical key; nextAfter is non-null when more exist
           content:
             application/json:
               schema:
@@ -162,6 +167,7 @@ paths:
                       properties:
                         key: { type: string }
                         meaningEn: { type: string }
+                  nextAfter: { type: [string, 'null'] }
         '400':
           description: Invalid or missing reading
   /api/v1/characters/{key}/compounds:
@@ -175,7 +181,7 @@ paths:
           schema: { type: string }
       responses:
         '200':
-          description: Up to 100 compounds with source links, or an empty list
+          description: Up to 100 compounds with source links; the key may be any track glyph
           content:
             application/json:
               schema:
@@ -195,3 +201,5 @@ paths:
                         sourceUrl: { type: string, format: uri }
         '400':
           description: Invalid character key
+        '404':
+          description: Unknown character key or glyph
