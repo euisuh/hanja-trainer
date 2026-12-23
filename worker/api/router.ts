@@ -24,7 +24,7 @@ import type { PublicProfile } from "../../shared/api";
 
 // Set ALLOW_PROFILE_LIST="true" (wrangler `vars` or `--var`) to list every real
 // profile to anonymous callers, as before demo mode. Default: hidden.
-type ApiEnv = Env & { ALLOW_PROFILE_LIST?: string };
+type ApiEnv = Env & { ALLOW_PROFILE_LIST?: string; REQUIRE_PIN?: string; PIN_LIMIT?: RateLimit };
 const REDACTED_ADMIN_NAME = "관리자";
 
 // A browser sets exactly one of these on every request it makes. `curl`, the
@@ -95,14 +95,14 @@ function issueSession(request: Request, body: Record<string, unknown>, token: st
 // on a new device; that unlock then sets the device cookie.
 async function trustedCaller(env: ApiEnv, credentials: SessionCredentials, now: number, native: boolean): Promise<boolean> {
   if (env.ALLOW_PROFILE_LIST === "true") return true;
-  const session = await resolveSession(env.DB, credentials, now);
+  const session = await resolveSession(env.DB, credentials, now, env.REQUIRE_PIN === "true");
   if (session && !session.is_demo) return true;
   return !native && await verifyDeviceCookie(env.DB, credentials.cookie, now);
 }
 
 async function visibleProfiles(env: ApiEnv, credentials: SessionCredentials, now: number, native: boolean): Promise<PublicProfile[]> {
   const profiles = await listProfiles(env.DB);
-  if (profiles.length === 1 && !profiles[0].hasPin) return profiles;
+  if (env.REQUIRE_PIN !== "true" && profiles.length === 1 && !profiles[0].hasPin) return profiles;
   if (await trustedCaller(env, credentials, now, native)) return profiles;
   return profiles.filter((profile) => profile.isAdmin).map((profile) => ({ ...profile, name: REDACTED_ADMIN_NAME }));
 }
@@ -474,10 +474,16 @@ async function handleApiRequest(request: Request, env: ApiEnv, now: number, nati
         const admin = await env.DB.prepare("SELECT id FROM profile WHERE is_admin = 1").first<{ id: number }>();
         return admin ? findPinRecord(env.DB, admin.id) : null;
       };
-      const record = await resolveSession(env.DB, credentials, now) ?? await readOnlyProfile(env.DB) ?? await adminRecord();
+      const record = await resolveSession(env.DB, credentials, now, env.REQUIRE_PIN === "true") ?? await readOnlyProfile(env.DB) ?? await adminRecord();
       if (!record) return error(401, "profile_required", "Select a profile");
       const locked = Boolean(record.pin_locked_until && record.pin_locked_until > now);
       return Response.json({ enabled: Boolean(record.pin_hash), locked, lockedUntil: locked ? record.pin_locked_until : null });
+    }
+    if (request.method === "POST" && (pathname === "/api/pin/unlock" || pathname === "/api/pin/recover") && env.PIN_LIMIT) {
+      const ip = request.headers.get("cf-connecting-ip") ?? "unknown";
+      if (!(await env.PIN_LIMIT.limit({ key: `${pathname}:${ip}` })).success) {
+        return error(429, "rate_limited", "Too many credential requests", 60);
+      }
     }
     if (request.method === "POST" && pathname === "/api/pin/unlock") {
       const body = await jsonBody(request);
@@ -497,8 +503,11 @@ async function handleApiRequest(request: Request, env: ApiEnv, now: number, nati
       // A PIN-less profile hidden from this caller's list cannot be selected by
       // guessing its id; PIN profiles still answer pin_required from selectProfile.
       const target = await findPinRecord(env.DB, id);
+      if (env.REQUIRE_PIN === "true" && target?.is_admin && !target.pin_hash) {
+        return error(401, "pin_required", "Administrator PIN is required");
+      }
       const only = await readOnlyProfile(env.DB);
-      if (target && !target.pin_hash && !target.is_demo && only?.id !== id && !await trustedCaller(env, credentials, now, native)) {
+      if (target && !target.pin_hash && !target.is_demo && (env.REQUIRE_PIN === "true" || only?.id !== id) && !await trustedCaller(env, credentials, now, native)) {
         return error(403, "device_not_trusted", "Unlock with the admin PIN on this device first");
       }
       return issueSession(request, { selected: true }, await selectProfile(env.DB, id, now));
@@ -506,7 +515,7 @@ async function handleApiRequest(request: Request, env: ApiEnv, now: number, nati
     if (request.method === "POST" && pathname === "/api/demo/session") {
       const ip = request.headers.get("cf-connecting-ip") ?? "unknown";
       // A returning guest on the same browser resumes the same profile and progress.
-      const current = await resolveSession(env.DB, credentials, now);
+      const current = await resolveSession(env.DB, credentials, now, env.REQUIRE_PIN === "true");
       if (current?.is_demo && current.pin_secret && await touchGuest(env.DB, current.id, now)) {
         const ttl = guestTtl(current, now);
         return issueSession(request, { demo: true }, await createSessionToken(current.id, current.pin_secret, now, ttl), null, ttl);
@@ -517,7 +526,7 @@ async function handleApiRequest(request: Request, env: ApiEnv, now: number, nati
       return native ? Response.json({ ended: true }) : withCookie(Response.json({ ended: true }), clearSessionCookie);
     }
 
-    const record = await resolveSession(env.DB, credentials, now);
+    const record = await resolveSession(env.DB, credentials, now, env.REQUIRE_PIN === "true");
     if (!record) {
       const required = error(401, "profile_required", "Select a profile");
       // Drop a rejected cookie (e.g. an expired demo) so the browser starts clean.
@@ -547,6 +556,9 @@ async function handleApiRequest(request: Request, env: ApiEnv, now: number, nati
       return withCookie(Response.json({ enabled: true, ...(recoveryCode ? { recoveryCode } : {}) }), clearSessionCookie);
     }
     if (request.method === "DELETE" && pathname === "/api/pin") {
+      if (env.REQUIRE_PIN === "true" && record.is_admin) {
+        return error(409, "admin_pin_required", "Administrator PIN cannot be removed");
+      }
       const body = await jsonBody(request);
       await removeDevicePin(env.DB, record.id, body.currentPin, now);
       return withCookie(Response.json({ enabled: false }), clearSessionCookie);

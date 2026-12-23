@@ -23,6 +23,10 @@ browser. Recordings stay on the device. Automatic comparison requires local
 recognition and an installed language pack. Self-grading is available when
 automatic comparison is unavailable.
 
+Talk shows when speaking attempts could not be saved. Use its sync panel to
+retry pending attempts, export pending or rejected records, or clear rejected
+records after saving a copy.
+
 ## Public CJK data
 
 The web build publishes a roughly 1 MB `/datasets/cjk-v1.json` snapshot with
@@ -44,6 +48,18 @@ marks, tone numbers, or bare pinyin and matches across tones.
 Use `/api/v1/characters?track=jp&level=N3` to list the first 100 entries for a
 JLPT level, then pass `nextAfter` as `after` to fetch the next page. Use
 `/api/v1/characters/學/compounds` to retrieve compounds with their source links.
+
+The snapshot includes a versioned CJK graph in `graph`. Each
+`glyphEdges` entry connects a canonical `characterKey` to a `glyph` used
+in a specific `track` and identifies the repository seed file that supplies
+that mapping. The character records, compound member keys and sentence
+target keys provide the rest of the graph. Source terms remain listed in
+`licenses` and `sources`. Use the archive from a release tag to match seed
+paths to the corresponding revision.
+
+To propose a correction, open a pull request against the listed seed file
+with a source link and explain which track and glyph the evidence supports.
+See [the seed data format](data/README.md) for validation rules.
 
 Each GitHub release includes a versioned `hanja-trainer-cjk-dataset-<version>.tgz`.
 Install a downloaded archive with `npm install ./hanja-trainer-cjk-dataset-<version>.tgz`

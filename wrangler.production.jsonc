@@ -17,8 +17,10 @@
     "not_found_handling": "single-page-application",
     "run_worker_first": ["/api/*", "/embed/hanja-card.js", "/datasets/*", "/mcp"]
   },
+  "vars": { "REQUIRE_PIN": "true" },
   "ratelimits": [
-    { "name": "DICTIONARY_LIMIT", "namespace_id": "1021", "simple": { "limit": 120, "period": 60 } }
+    { "name": "DICTIONARY_LIMIT", "namespace_id": "1021", "simple": { "limit": 120, "period": 60 } },
+    { "name": "PIN_LIMIT", "namespace_id": "1023", "simple": { "limit": 10, "period": 60 } }
   ],
   "d1_databases": [
     {

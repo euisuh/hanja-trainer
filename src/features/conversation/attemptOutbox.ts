@@ -51,4 +51,6 @@ export const enqueuePendingConversationAttempt = attempts.enqueue;
 export const pendingConversationAttemptCount = attempts.pendingCount;
 export const useConversationAttemptStatus = attempts.useStatus;
 export const exportPendingConversationAttempts = attempts.exportPending;
+export const exportRejectedConversationAttempts = attempts.exportRejected;
+export const discardRejectedConversationAttempts = attempts.discardRejected;
 export const resetConversationAttemptOutboxForTests = attempts.resetForTests;

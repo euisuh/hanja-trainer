@@ -83,8 +83,11 @@ npm run deploy
 Sign in through Access, open Settings, set the administrator PIN, and save
 the recovery code. Check that the PIN unlocks the owner in a fresh session.
 If the site is intended for the public, remove the Access policy only after
-setting the PIN. In a signed-out browser check that the SPA loads and
-`GET /api/profile` returns HTTP 401 without a session.
+setting the PIN and enabling `REQUIRE_PIN` in the public Worker config.
+The production config enables this guard and rate-limits credential endpoints
+per IP. Set the owner PIN through the Access-protected deployment before
+enabling the guard. The production smoke test checks that an anonymous
+`GET /api/profile` returns HTTP 401.
 
 For a native
 build, set `VITE_API_ORIGIN` to that URL before running `npm run build:mobile`.
@@ -96,7 +99,8 @@ database ID in your local config. Wrangler keys local state by D1 ID.
 
 Date the matching changelog entry on the reviewed main commit and tag it with
 the version in both package manifests. The tag must point to a commit on main.
-The release workflow verifies ancestry before CI, then applies migrations,
+The release workflow verifies ancestry before CI and validates the matching
+release notes before production deployment. It then applies migrations,
 deploys the Worker, and smoke-tests production before publication. Configure
 the `production` GitHub environment with `CLOUDFLARE_ACCOUNT_ID` as a variable
 and `CLOUDFLARE_API_TOKEN` as a secret with Worker deployment and D1 migration

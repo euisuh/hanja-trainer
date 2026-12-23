@@ -83,6 +83,12 @@ jobs:
         with:
           node-version: 22
           package-manager-cache: false
+      - name: Validate release notes
+        env:
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          mkdir -p release
+          node scripts/release-notes.mjs "${RELEASE_TAG#v}" > release/release-notes.md
       - run: npm ci
       - run: npm run build
       - run: npm run export:flashcards -- release
@@ -141,7 +147,4 @@ jobs:
           RELEASE_TAG: ${{ github.ref_name }}
         run: |
           shopt -s nullglob
-          notes="$(mktemp)"
-          awk -v version="${RELEASE_TAG#v}" '$1 == "##" {if (found) exit; found = ($2 == "[" version "]")} found && $1 != "##"' CHANGELOG.md > "$notes"
-          test -s "$notes"
-          gh release create "$RELEASE_TAG" --verify-tag --title "$RELEASE_TAG" --notes-file "$notes" release/*.apk release/*.txt release/*.tsv release/*.tgz release/CJK-SOURCES.md release/cjk-v1.json
+          gh release create "$RELEASE_TAG" --verify-tag --title "$RELEASE_TAG" --notes-file release/release-notes.md release/*.apk release/*.txt release/*.tsv release/*.tgz release/CJK-SOURCES.md release/cjk-v1.json

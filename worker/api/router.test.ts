@@ -74,6 +74,36 @@ describe("cross-site API writes", () => {
     expect(await response.json()).toMatchObject({ error: { code: "body_too_large" } });
   });
 
+  it("blocks public access and explicit selection of a PIN-less production administrator", async () => {
+    const fixture = setup(); databases.push(fixture.sqlite);
+    const selection = () => jsonRequest("/api/profiles/select", "POST", { profileId: 1 });
+    const previous = cookie(await routeApiRequest(selection(), fixture.env));
+    const env = { ...fixture.env, REQUIRE_PIN: "true", ALLOW_PROFILE_LIST: "false" };
+
+    expect((await routeApiRequest(request("/api/profile", "GET"), env)).status).toBe(401);
+    expect((await routeApiRequest(request("/api/profile", "GET", { cookie: previous }), env)).status).toBe(401);
+    expect((await routeApiRequest(selection(), env)).status).toBe(401);
+    const guest = await routeApiRequest(jsonRequest("/api/demo/session", "POST", {}), env);
+    expect(guest.status).toBe(200);
+    expect((await routeApiRequest(request("/api/profile", "GET", { cookie: cookie(guest) }), env)).status).toBe(200);
+  });
+
+  it("rate-limits by endpoint and IP before parsing credentials", async () => {
+    const fixture = setup(); databases.push(fixture.sqlite);
+    const keys: string[] = [];
+    const env = { ...fixture.env, PIN_LIMIT: { limit: async ({ key }: { key: string }) => {
+      keys.push(key);
+      return { success: false };
+    } } };
+    const ip = "192.0.2.10";
+    for (const path of ["/api/pin/unlock", "/api/pin/recover"]) {
+      const response = await routeApiRequest(request(path, "POST", { "cf-connecting-ip": ip }), env);
+      expect(response.status).toBe(429);
+      expect(response.headers.get("retry-after")).toBe("60");
+    }
+    expect(keys).toEqual([`/api/pin/unlock:${ip}`, `/api/pin/recover:${ip}`]);
+  });
+
   it("rejects cross-site browser writes", async () => {
     const fixture = setup(); databases.push(fixture.sqlite);
     for (const path of ["/api/reviews", "/api/reviews/batch"]) {

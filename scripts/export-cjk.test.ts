@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
+import { parseSeed } from "./seed.ts";
 import { exportCjk } from "./export-cjk.ts";
 
 test("exports a multilingual dataset with resolvable references and source attribution", () => {
@@ -23,6 +25,25 @@ test("exports a multilingual dataset with resolvable references and source attri
     assert.ok(sentence.source);
     assert.ok(characters.get(sentence.characterKey)?.tracks.some(({ track }) => track === sentence.track));
   }
+});
+
+test("exports versioned track glyph edges with seed provenance", () => {
+  const { characters, graph } = exportCjk();
+  assert.equal(graph.schemaVersion, 1);
+  const edges = new Map(graph.glyphEdges.map((edge) => [`${edge.characterKey}:${edge.track}`, edge]));
+  const sources = new Map([...new Set(graph.glyphEdges.map(({ sourceFile }) => sourceFile))]
+    .map((file) => [file, new Map(parseSeed(JSON.parse(readFileSync(file, "utf8"))).characters.map((entry) => [entry.key, entry]))]));
+  assert.equal(edges.size, graph.glyphEdges.length);
+  for (const character of characters) {
+    for (const { track, glyph } of character.tracks) {
+      const edge = edges.get(`${character.key}:${track}`);
+      assert.equal(edge?.glyph, glyph);
+      assert.ok(sources.get(edge.sourceFile)?.get(character.key)?.tracks.some((entry) => entry.track === track && entry.glyph === glyph));
+    }
+  }
+  assert.equal(edges.get("學:kr")?.glyph, "學");
+  assert.equal(edges.get("學:jp")?.glyph, "学");
+  assert.equal(edges.get("學:cn")?.glyph, "学");
 });
 
 test("generates separate Anki decks and Pleco flashcards with source licenses", async () => {

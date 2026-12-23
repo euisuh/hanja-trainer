@@ -1,5 +1,5 @@
 import { readFileSync, readdirSync } from "node:fs";
-import type { SeedCharacterEntry } from "../shared/types.ts";
+import type { SeedCharacterEntry, Track } from "../shared/types.ts";
 import { parseSeed, parseSentenceSeed, parseWordSeed } from "./seed.ts";
 
 // oxlint-disable-next-line anti-slop/no-unknown-parameters -- Seed parsers validate parsed JSON at the file boundary.
@@ -10,8 +10,14 @@ function readSeeds<T>(directory: string, parse: (value: unknown) => T): T[] {
 
 export function exportCjk() {
   const characters = new Map<string, SeedCharacterEntry>();
-  for (const document of readSeeds("data/characters", parseSeed)) {
+  const glyphEdges = new Map<string, { characterKey: string; track: Track; glyph: string; sourceFile: string }>();
+  for (const name of readdirSync("data/characters").filter((name) => name.endsWith(".json")).sort()) {
+    const sourceFile = `data/characters/${name}`;
+    const document = parseSeed(JSON.parse(readFileSync(sourceFile, "utf8")));
     for (const character of document.characters) {
+      for (const { track, glyph } of character.tracks) {
+        glyphEdges.set(`${character.key}:${track}`, { characterKey: character.key, track, glyph, sourceFile });
+      }
       const previous = characters.get(character.key);
       if (previous) {
         characters.set(character.key, {
@@ -35,6 +41,7 @@ export function exportCjk() {
     ],
     sources: readFileSync("data/SOURCES.md", "utf8"),
     characters: [...characters.values()],
+    graph: { schemaVersion: 1, glyphEdges: [...glyphEdges.values()] },
     words: readSeeds("data/words", parseWordSeed).flatMap((document) => document.words),
     sentences: readSeeds("data/sentences", parseSentenceSeed).flatMap((document) => document.sentences),
   };
