@@ -26,7 +26,7 @@ export function clientUpdateRequired(config: unknown, current = API_COMPAT_VERSI
 }
 
 export type ApiErrorBody = { error: { code: string; message: string } };
-export type PinStateResponse = { enabled: boolean; locked: boolean; lockedUntil: number | null };
+export type PinStateResponse = { enabled: boolean; locked: boolean; lockedUntil: number | null; disabled?: boolean };
 export type PublicProfile = { id: number; name: string; hasPin: boolean; isAdmin: boolean };
 export type ProfilesResponse = { profiles: PublicProfile[] };
 export type ManagedProfile = Pick<PublicProfile, "id" | "name" | "isAdmin">;

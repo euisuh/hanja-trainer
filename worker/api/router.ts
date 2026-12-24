@@ -12,9 +12,9 @@ import { parsePlacementAnswers, scoreAndSavePlacement } from "./placement";
 import { getOnboardingState, getSettings, parseSettingsPatch, patchSettings } from "./settings";
 import { exportLearningData, importLearningData, MAX_IMPORT_BYTES } from "./export";
 import { getStats } from "./stats";
-import { clearLegacyPinCookie, clearSessionCookie, createSessionToken, deviceCookie, GUEST_IDLE_MS, guestTtl, findPinRecord, listProfiles, PIN_COOKIE, verifyDeviceCookie, PinError, readOnlyProfile, recoverAdminPin, removeDevicePin, resolveSession, selectProfile, sessionCookie, setDevicePin, unlockDevice, type SessionCredentials } from "../auth/pin";
+import { clearLegacyPinCookie, clearSessionCookie, createSessionToken, deviceCookie, GUEST_IDLE_MS, guestTtl, findPinRecord, listProfiles, PIN_COOKIE, verifyDeviceCookie, PinError, readOnlyProfile, pinDisabled, recoverAdminPin, removeDevicePin, resolveSession, selectProfile, sessionCookie, setDevicePin, unlockDevice, type SessionCredentials } from "../auth/pin";
 import { completeUnitTest, parseUnitTestSubmission, UnitTestError } from "./unitTest";
-import { createProfile, deleteProfile, ProfileError, renameProfile } from "./profiles";
+import { createProfile, deleteProfile, ProfileError, renameProfile, resetPin } from "./profiles";
 import { getConversationProgress, getConversationSession, getConversationUnit, getConversationUnits, getDueConversationChunks, parseConversationCheckin, saveConversationCheckin } from "./conversation";
 import { getConversationStats } from "./conversationStats";
 import { consumeDemoWrite, createDemoSession, touchGuest } from "./demo";
@@ -284,6 +284,12 @@ async function dispatchApiRequest(request: Request, env: Env, profileId: number,
       return Response.json(await createProfile(env.DB, profileId, value), { status: 201 });
     }
 
+    const resetPinMatch = pathname.match(/^\/api\/profiles\/(\d+)\/pin$/);
+    if (resetPinMatch && request.method === "POST") {
+      await resetPin(env.DB, profileId, Number(resetPinMatch[1]), await readJson(request));
+      return Response.json({ reset: true });
+    }
+
     const managedProfileMatch = pathname.match(/^\/api\/profiles\/(\d+)$/);
     if (managedProfileMatch && (request.method === "PATCH" || request.method === "DELETE")) {
       const targetId = Number(managedProfileMatch[1]);
@@ -490,9 +496,9 @@ async function handleApiRequest(request: Request, env: ApiEnv, now: number, nati
       if (!record) return error(401, "profile_required", "Select a profile");
       // Lock timing is shown only to callers who already proved they know this device (a session or device cookie);
       // anonymous visitors learn it from a 429 when they try.
-      const known = session !== null || await verifyDeviceCookie(env.DB, credentials.cookie, now);
+      const known = session !== null || await verifyDeviceCookie(env.DB, credentials.cookie, now, record.id);
       const locked = known && Boolean(record.pin_locked_until && record.pin_locked_until > now);
-      return Response.json({ enabled: Boolean(record.pin_hash), locked, lockedUntil: locked ? record.pin_locked_until : null });
+      return Response.json({ enabled: Boolean(record.pin_hash), locked, lockedUntil: locked ? record.pin_locked_until : null, ...(pinDisabled(record, known) ? { disabled: true } : {}) });
     }
     if (request.method === "POST" && (pathname === "/api/pin/unlock" || pathname === "/api/pin/recover") && env.PIN_LIMIT && env.DISABLE_PIN_LIMIT !== "true") {
       const ip = request.headers.get("cf-connecting-ip") ?? "unknown";
@@ -503,14 +509,15 @@ async function handleApiRequest(request: Request, env: ApiEnv, now: number, nati
     if (request.method === "POST" && pathname === "/api/pin/unlock") {
       const body = await jsonBody(request);
       const id = profileId(body.profileId);
-      const result = await unlockDevice(env.DB, id, body.pin, now);
+      const trusted = !native && await verifyDeviceCookie(env.DB, credentials.cookie, now, id);
+      const result = await unlockDevice(env.DB, id, body.pin, now, undefined, trusted);
       return issueSession(request, { unlocked: true, ...(result.recoveryCode ? { recoveryCode: result.recoveryCode } : {}) }, result.token, await deviceCookie(env.DB, id, now));
     }
     if (request.method === "POST" && pathname === "/api/pin/recover") {
       const body = await jsonBody(request);
       const id = profileId(body.profileId);
-      const token = await recoverAdminPin(env.DB, id, body.code, body.pin, now);
-      return issueSession(request, { recovered: true }, token, await deviceCookie(env.DB, id, now));
+      const { token, recoveryCode } = await recoverAdminPin(env.DB, id, body.code, body.pin, now);
+      return issueSession(request, { recovered: true, recoveryCode }, token, await deviceCookie(env.DB, id, now));
     }
     if (request.method === "POST" && pathname === "/api/profiles/select") {
       const body = await jsonBody(request);

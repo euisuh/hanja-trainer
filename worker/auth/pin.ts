@@ -207,7 +207,7 @@ export async function setDevicePin(
     return result.meta.changes === 1 ? { recoveryCode: recovery?.code ?? null } : null;
   };
   const changed = hasPin
-    ? await authenticate(db, profileId, "pin", currentPin, now, change, derive, record)
+    ? await authenticate(db, profileId, "pin", currentPin, now, change, derive, record, true)
     : await change(record);
   if (!changed) throw pinConflict();
   return changed.recoveryCode;
@@ -243,7 +243,7 @@ export async function removeDevicePin(
     if (!sameCredentials(record, latest)) throw pinConflict();
     if (verified.pin_failures !== latest.pin_failures || verified.pin_locked_until !== latest.pin_locked_until) return null;
     throw new PinError(409, "admin_pin_required", "Admin PIN is required while multiple profiles exist");
-  }, derive, record);
+  }, derive, record, true);
 }
 
 function cookieValue(header: string | null, cookie = PIN_COOKIE): string | null {
@@ -347,9 +347,10 @@ export async function deviceCookie(db: D1Database, profileId: number, now: numbe
   return `${DEVICE_COOKIE}=${profileId}.${expiry}.${signature}; Max-Age=${DEVICE_MS / 1_000}; HttpOnly; Secure; SameSite=Strict; Path=/`;
 }
 
-export async function verifyDeviceCookie(db: D1Database, header: string | null, now: number): Promise<boolean> {
+export async function verifyDeviceCookie(db: D1Database, header: string | null, now: number, forProfileId?: number): Promise<boolean> {
   const parsed = cookiePayload(cookieValue(header, DEVICE_COOKIE));
   if (!parsed || Number(parsed.expiry) <= now) return false;
+  if (forProfileId !== undefined && parsed.profileId !== forProfileId) return false;
   const record = await findPinRecord(db, parsed.profileId);
   if (!record?.pin_secret || record.is_demo) return false;
   try {
@@ -391,9 +392,16 @@ export async function selectProfile(db: D1Database, profileId: number, now: numb
 }
 
 // PIN unlock and recovery-code attempts back off independently, so wrong PINs can never
-// block the recovery code. After this many PIN failures an admin with a recovery code
-// can no longer unlock with the PIN at all, which caps brute force of the 4-digit PIN.
+// block the recovery code. After this many PIN failures a profile can no longer be unlocked
+// with the PIN from an untrusted caller, which caps brute force of the 4-digit PIN. Callers
+// holding a valid device cookie for the profile (or an existing session) keep the exponential
+// backoff but are never disabled, so anonymous guesses cannot lock out the owner's devices.
+// An admin is only disabled while a recovery code exists; other profiles are reset by the admin.
 export const PIN_HARD_LIMIT = 11;
+
+export function pinDisabled(record: Pick<PinRecord, "is_admin" | "recovery_hash" | "pin_failures">, trusted: boolean): boolean {
+  return !trusted && record.pin_failures >= PIN_HARD_LIMIT && (!record.is_admin || record.recovery_hash !== null);
+}
 
 function lockError(record: PinRecord, now: number, kind: CredentialKind = "pin"): PinError | null {
   const lockedUntil = kind === "pin" ? record.pin_locked_until : record.recovery_locked_until;
@@ -437,6 +445,7 @@ async function authenticate<T>(
   success: (record: PinRecord) => Promise<T | null>,
   derive = derivePinHash,
   mutationRecord?: PinRecord,
+  trusted = false,
 ): Promise<T> {
   let record = mutationRecord ?? await readPinRecord(db, profileId);
   let credentials = "";
@@ -444,8 +453,8 @@ async function authenticate<T>(
   for (;;) {
     if (mutationRecord && !sameCredentials(mutationRecord, record)) throw pinConflict();
     if (!record.pin_hash || !record.pin_secret) throw new PinError(400, "pin_not_set", "profile PIN is not set");
-    if (kind === "pin" && record.is_admin && record.recovery_hash && record.pin_failures >= PIN_HARD_LIMIT) {
-      throw new PinError(403, "pin_disabled", "PIN unlock is disabled after too many failures; use the recovery code");
+    if (kind === "pin" && pinDisabled(record, trusted)) {
+      throw new PinError(403, "pin_disabled", "PIN unlock is disabled after too many failures; use the recovery code or ask the admin to reset the PIN");
     }
     const locked = lockError(record, now, kind);
     if (locked) throw locked;
@@ -479,6 +488,7 @@ export async function unlockDevice(
   pin: unknown,
   now: number,
   derive = derivePinHash,
+  trusted = false,
 ): Promise<UnlockResult> {
   let recovery: Awaited<ReturnType<typeof createRecoveryCredentials>> | null = null;
   return authenticate(db, profileId, "pin", pin, now, async (record) => {
@@ -501,7 +511,7 @@ export async function unlockDevice(
     return await updateFailures(db, record, "pin", 0, null)
       ? { token: await createSessionToken(profileId, record.pin_secret!, now) }
       : null;
-  }, derive);
+  }, derive, undefined, trusted);
 }
 
 export async function recoverAdminPin(
@@ -511,14 +521,17 @@ export async function recoverAdminPin(
   pin: unknown,
   now: number,
   derive = derivePinHash,
-): Promise<string> {
+): Promise<{ token: string; recoveryCode: string }> {
   if (!isPin(pin)) throw new PinError(400, "invalid_replacement_pin", "Replacement PIN must be exactly 4 digits");
   let replacement: Awaited<ReturnType<typeof createPinCredentials>> | undefined;
+  let next: Awaited<ReturnType<typeof createRecoveryCredentials>> | undefined;
   return authenticate(db, profileId, "recovery", code, now, async (record) => {
     replacement ??= await createPinCredentials(pin, derive);
+    // The next recovery code is issued in the same UPDATE so the hard limit never lapses.
+    next ??= await createRecoveryCredentials(derive);
     const result = await db.prepare(`
       UPDATE profile SET pin_hash = ?1, pin_salt = ?2, pin_iterations = ?3,
-        pin_secret = ?4, recovery_hash = NULL, recovery_salt = NULL, recovery_iterations = NULL,
+        pin_secret = ?4, recovery_hash = ?14, recovery_salt = ?15, recovery_iterations = ?16,
         pin_failures = 0, pin_locked_until = NULL, recovery_failures = 0, recovery_locked_until = NULL, updated_at = ?5
       WHERE id = ?6 AND is_admin = 1 AND pin_hash = ?7 AND pin_secret = ?8
         AND recovery_hash = ?9 AND recovery_salt = ?10 AND recovery_iterations = ?11
@@ -528,7 +541,23 @@ export async function recoverAdminPin(
       now, record.id, record.pin_hash, record.pin_secret,
       record.recovery_hash, record.recovery_salt, record.recovery_iterations,
       record.recovery_failures, record.recovery_locked_until,
+      next.hash, next.salt, next.iterations,
     ).run();
-    return result.meta.changes === 1 ? createSessionToken(profileId, replacement.secret, now) : null;
+    return result.meta.changes === 1 ? { token: await createSessionToken(profileId, replacement.secret, now), recoveryCode: next.code } : null;
   }, derive);
+}
+
+// Admin-only (caller checked by the router): children have no recovery code, so the admin sets a new PIN.
+export async function resetProfilePin(db: D1Database, targetId: number, pin: unknown, now: number, derive = derivePinHash): Promise<void> {
+  if (!isPin(pin)) throw new PinError(400, "invalid_pin", "pin must be exactly 4 digits");
+  const target = await findPinRecord(db, targetId);
+  if (!target || target.is_demo) throw new PinError(404, "profile_not_found", "Profile was not found");
+  if (target.is_admin) throw new PinError(409, "admin_profile_protected", "Use the recovery code to reset the admin PIN");
+  const credentials = await createPinCredentials(pin, derive);
+  // Rotating pin_secret ends every session and device cookie of that profile.
+  await db.prepare(`
+    UPDATE profile SET pin_hash = ?1, pin_salt = ?2, pin_iterations = ?3, pin_secret = ?4,
+      pin_failures = 0, pin_locked_until = NULL, recovery_failures = 0, recovery_locked_until = NULL, updated_at = ?5
+    WHERE id = ?6 AND is_admin = 0 AND is_demo = 0
+  `).bind(credentials.hash, credentials.salt, credentials.iterations, credentials.secret, now, targetId).run();
 }

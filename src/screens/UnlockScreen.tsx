@@ -9,7 +9,10 @@ import type { PublicProfile } from "../../shared/api";
 import { DemoEntry } from "../features/demo/DemoEntry";
 import "../features/pin/pin.css";
 
+const DISABLED_MESSAGE = "PIN 입력이 비활성화되었습니다. 복구 코드를 사용하세요.";
+
 type UnlockScreenProps = {
+  disabled?: boolean;
   lockedUntil: number | null;
   onBack?: () => void;
   onDemo?: () => Promise<void>;
@@ -17,36 +20,46 @@ type UnlockScreenProps = {
   profile: PublicProfile;
 };
 
-export function UnlockScreen({ lockedUntil: initialLockedUntil, onBack, onDemo, onUnlock, profile }: UnlockScreenProps) {
+export function UnlockScreen({ disabled = false, lockedUntil: initialLockedUntil, onBack, onDemo, onUnlock, profile }: UnlockScreenProps) {
   const [pin, setPin] = useState("");
   const [error, setError] = useState("");
   const [announcement, setAnnouncement] = useState(() => initialLockedUntil && initialLockedUntil > Date.now()
     ? `잠시 기다려 주세요. ${Math.ceil((initialLockedUntil - Date.now()) / 1_000)}초 후 다시 시도할 수 있습니다.`
     : "");
   const [pending, setPending] = useState(false);
-  const [recovering, setRecovering] = useState(false);
+  const [recovering, setRecovering] = useState(disabled);
   const [code, setCode] = useState("");
   const [issuedRecoveryCode, setIssuedRecoveryCode] = useState("");
   const pendingRef = useRef(false);
   const [shakeKey, setShakeKey] = useState(0);
-  const [lockedUntil, setLockedUntil] = useState(initialLockedUntil);
+  // The server backs off PIN and recovery-code attempts independently, so each keeps its own lock.
+  const [pinLockedUntil, setPinLockedUntil] = useState(initialLockedUntil);
+  const [recoveryLockedUntil, setRecoveryLockedUntil] = useState<number | null>(null);
   const [now, setNow] = useState(() => Date.now());
-  const remaining = lockedUntil && lockedUntil > now ? Math.ceil((lockedUntil - now) / 1_000) : 0;
+  const secondsLeft = (until: number | null) => until && until > now ? Math.ceil((until - now) / 1_000) : 0;
+  const pinRemaining = secondsLeft(pinLockedUntil);
+  const recoveryRemaining = secondsLeft(recoveryLockedUntil);
+  const remaining = recovering ? recoveryRemaining : pinRemaining;
 
   useEffect(() => {
-    if (!lockedUntil) return;
+    if (!pinLockedUntil && !recoveryLockedUntil) return;
     const tick = () => {
       const current = Date.now();
       setNow(current);
-      if (current >= lockedUntil) {
-        setLockedUntil(null);
+      if (pinLockedUntil && current >= pinLockedUntil) {
+        setPinLockedUntil(null);
+        setError("");
+        setAnnouncement("");
+      }
+      if (recoveryLockedUntil && current >= recoveryLockedUntil) {
+        setRecoveryLockedUntil(null);
         setError("");
         setAnnouncement("");
       }
     };
     const timer = window.setInterval(tick, 1_000);
     return () => window.clearInterval(timer);
-  }, [lockedUntil]);
+  }, [pinLockedUntil, recoveryLockedUntil]);
 
   useEffect(() => {
     if (!onBack) return;
@@ -60,7 +73,7 @@ export function UnlockScreen({ lockedUntil: initialLockedUntil, onBack, onDemo, 
   }, [onBack]);
 
   async function submit(value: string) {
-    if (pendingRef.current || remaining) return;
+    if (pendingRef.current || pinRemaining) return;
     pendingRef.current = true;
     setPending(true);
     setError("");
@@ -71,10 +84,13 @@ export function UnlockScreen({ lockedUntil: initialLockedUntil, onBack, onDemo, 
       else await onUnlock();
     } catch (caught) {
       const wait = caught instanceof ApiClientError ? caught.retryAfter : undefined;
-      if (wait) setLockedUntil(Date.now() + wait * 1_000);
+      if (wait) setPinLockedUntil(Date.now() + wait * 1_000);
       const invalidPin = caught instanceof ApiClientError && caught.code === "invalid_pin";
+      const pinDisabled = caught instanceof ApiClientError && caught.code === "pin_disabled";
+      if (pinDisabled) setRecovering(true);
       const message = wait
         ? `잠시 기다려 주세요. ${wait}초 후 다시 시도할 수 있습니다.`
+        : pinDisabled ? DISABLED_MESSAGE
         : invalidPin ? "PIN이 올바르지 않습니다." : caught instanceof Error ? caught.message : "PIN을 확인하지 못했습니다.";
       setError(wait ? "" : message);
       setAnnouncement(message);
@@ -89,17 +105,18 @@ export function UnlockScreen({ lockedUntil: initialLockedUntil, onBack, onDemo, 
   async function recover(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const replacement = String(new FormData(event.currentTarget).get("replacement") ?? "");
-    if (pendingRef.current || remaining || code.length !== 10 || !/^\d{4}$/u.test(replacement)) return;
+    if (pendingRef.current || recoveryRemaining || code.length !== 10 || !/^\d{4}$/u.test(replacement)) return;
     pendingRef.current = true;
     setPending(true);
     setError("");
     setAnnouncement("");
     try {
-      await apiClient.recoverPin(profile.id, code, replacement);
-      await onUnlock();
+      const result = await apiClient.recoverPin(profile.id, code, replacement);
+      if (result.recoveryCode) setIssuedRecoveryCode(result.recoveryCode);
+      else await onUnlock();
     } catch (caught) {
       const wait = caught instanceof ApiClientError ? caught.retryAfter : undefined;
-      if (wait) setLockedUntil(Date.now() + wait * 1_000);
+      if (wait) setRecoveryLockedUntil(Date.now() + wait * 1_000);
       const message = wait
         ? `잠시 기다려 주세요. ${wait}초 후 다시 시도할 수 있습니다.`
         : caught instanceof ApiClientError && caught.code === "invalid_pin"
@@ -129,7 +146,7 @@ export function UnlockScreen({ lockedUntil: initialLockedUntil, onBack, onDemo, 
               autoCapitalize="characters"
               autoComplete="off"
               autoFocus
-              disabled={pending || Boolean(remaining)}
+              disabled={pending || Boolean(recoveryRemaining)}
               id="recovery-code"
               maxLength={10}
               onChange={(event) => setCode(event.target.value.toUpperCase().replace(/[^A-Z2-9]/gu, "").slice(0, 10))}
@@ -138,15 +155,15 @@ export function UnlockScreen({ lockedUntil: initialLockedUntil, onBack, onDemo, 
             />
             <label htmlFor="replacement-pin">새 4자리 PIN</label>
             <input id="replacement-pin" name="replacement" type="password" inputMode="numeric" autoComplete="new-password"
-              pattern="[0-9]{4}" maxLength={4} required disabled={pending || Boolean(remaining)} />
-            <button className="pin-action" disabled={pending || Boolean(remaining) || code.length !== 10} type="submit">PIN 재설정</button>
+              pattern="[0-9]{4}" maxLength={4} required disabled={pending || Boolean(recoveryRemaining)} />
+            <button className="pin-action" disabled={pending || Boolean(recoveryRemaining) || code.length !== 10} type="submit">PIN 재설정</button>
             <button className="pin-action pin-action--secondary" disabled={pending} onClick={() => { setRecovering(false); setCode(""); setError(""); }} type="button">PIN 입력으로 돌아가기</button>
           </form>
         ) : (
           <>
             <p>4자리 PIN을 입력하세요.</p>
-            <Keypad disabled={pending || Boolean(remaining)} key={shakeKey} onChange={setPin} onComplete={submit} shakeKey={shakeKey} value={pin} />
-            {profile.isAdmin && <button className="unlock-card__recovery" disabled={pending || Boolean(remaining)} onClick={() => { setRecovering(true); setError(""); }} type="button">PIN을 잊으셨나요?</button>}
+            <Keypad disabled={pending || Boolean(pinRemaining)} key={shakeKey} onChange={setPin} onComplete={submit} shakeKey={shakeKey} value={pin} />
+            {profile.isAdmin && <button className="unlock-card__recovery" disabled={pending} onClick={() => { setRecovering(true); setError(""); }} type="button">PIN을 잊으셨나요?</button>}
           </>
         )}
         {!issuedRecoveryCode && <><p className="pin-message">{remaining ? `${remaining}초 후 다시 시도할 수 있습니다.` : error}</p><p role="alert" aria-live="assertive" className="pin-announcement">{announcement}</p></>}

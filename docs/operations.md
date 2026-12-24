@@ -59,6 +59,16 @@ copied D1 contents, so Worker-side throttling applies independently to each prof
 Activity extends a two-hour session window, while closing the browser clears
 the session.
 
+After 11 wrong PINs a profile no longer unlocks by PIN for callers without a
+device cookie for that profile; a trusted device keeps the backoff but is never
+disabled, so anonymous guesses cannot lock out the owner's devices. The admin
+then uses the one-time recovery code, which has its own backoff, and
+`/api/pin/recover` returns the next recovery code immediately. Other profiles
+have no recovery code: the admin resets a child's PIN with
+`POST /api/profiles/:id/pin` (`{"pin":"1234"}`), which also ends that profile's
+sessions and device cookies. `GET /api/pin/state` reports `disabled: true` when
+the PIN is disabled for the caller.
+
 Native clients cannot use the `SameSite=Strict` cookie. They send
 `x-hanja-session-transport: bearer` to `POST /api/profiles/select`,
 `/api/pin/unlock`, or `/api/pin/recover` and receive the same signed token as

@@ -271,6 +271,7 @@ export const apiClient = {
     window.dispatchEvent(new Event(PROFILE_UPDATED_EVENT));
     return profile;
   },
+  resetProfilePin: (profileId: number, pin: string) => requestJson<{ reset: true }>(`/api/profiles/${profileId}/pin`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ pin }) }),
   deleteProfile: (profileId: number) => requestJson<{ deleted: true }>(`/api/profiles/${profileId}`, { method: "DELETE" }),
   startDemo: async () => keepSessionToken(await requestJson<{ demo: true; sessionToken?: string }>("/api/demo/session", { method: "POST", headers: credentialHeaders(), body: "{}" }, true, false)),
   selectProfile: async (profileId: number) => keepSessionToken(await requestJson<{ selected: true; sessionToken?: string }>("/api/profiles/select", { method: "POST", headers: credentialHeaders(), body: JSON.stringify({ profileId }) }, true, false)),
@@ -280,7 +281,7 @@ export const apiClient = {
   },
   pinState: (signal?: AbortSignal) => requestJson<PinStateResponse>("/api/pin/state", { signal }, true, false),
   unlockPin: async (profileId: number, pin: string) => keepSessionToken(await requestJson<{ unlocked: true; recoveryCode?: string; sessionToken?: string }>("/api/pin/unlock", { method: "POST", headers: credentialHeaders(), body: JSON.stringify({ profileId, pin }) }, true, false)),
-  recoverPin: async (profileId: number, code: string, pin: string) => keepSessionToken(await requestJson<{ recovered: true; sessionToken?: string }>("/api/pin/recover", { method: "POST", headers: credentialHeaders(), body: JSON.stringify({ profileId, code, pin }) }, true, false)),
+  recoverPin: async (profileId: number, code: string, pin: string) => keepSessionToken(await requestJson<{ recovered: true; recoveryCode?: string; sessionToken?: string }>("/api/pin/recover", { method: "POST", headers: credentialHeaders(), body: JSON.stringify({ profileId, code, pin }) }, true, false)),
   setPin: (pin: string, currentPin?: string) => requestJson<{ enabled: true; recoveryCode?: string }>("/api/pin", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ pin, ...(currentPin ? { currentPin } : {}) }) }),
   removePin: (currentPin: string) => requestJson<{ enabled: false }>("/api/pin", { method: "DELETE", headers: { "content-type": "application/json" }, body: JSON.stringify({ currentPin }) }),
 };

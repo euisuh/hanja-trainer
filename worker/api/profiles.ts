@@ -1,6 +1,6 @@
 /* oxlint-disable anti-slop/no-unknown-parameters, anti-slop/no-runtime-typeof, anti-slop/no-unsafe-dictionary-type, anti-slop/require-safety-comment-for-type-assertion, anti-slop/no-conditional-empty-object-spread -- Existing profile-management HTTP boundary predates changed-file lint; parseCreateProfile/parseRenameProfile validate every key. */
 import type { ManagedProfile } from "../../shared/api";
-import { createPinCredentials, derivePinHash, isPin, type PinCredentials } from "../auth/pin";
+import { createPinCredentials, derivePinHash, isPin, resetProfilePin, type PinCredentials } from "../auth/pin";
 
 // Kept in sync by hand with the `profile_limit` trigger's `>= 5` in
 // migrations/0017_multi_profile.sql (SQLite triggers can't reference a JS
@@ -122,6 +122,12 @@ export async function renameProfile(db: D1Database, callerId: number, targetId: 
   `).bind(input.name, now, targetId).first<ProfileRow>();
   if (!renamed) throw new ProfileError(404, "profile_not_found", "Profile was not found");
   return managedProfile(renamed);
+}
+
+export async function resetPin(db: D1Database, callerId: number, targetId: number, rawInput: unknown, now = Date.now()): Promise<void> {
+  await requireAdmin(db, callerId);
+  const pin = typeof rawInput === "object" && rawInput !== null ? (rawInput as Record<string, unknown>).pin : undefined;
+  await resetProfilePin(db, targetId, pin, now);
 }
 
 export async function deleteProfile(db: D1Database, callerId: number, targetId: number): Promise<void> {
