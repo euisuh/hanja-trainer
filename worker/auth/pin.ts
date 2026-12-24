@@ -431,7 +431,7 @@ const TRACK_COLUMNS = {
   recovery: { failures: "recovery_failures", lock: "recovery_locked_until" },
 } as const;
 
-function trackState(record: PinRecord, track: Track): { failures: number; lockedUntil: number | null } {
+function trackState(record: PinRecord, track: Track) {
   const columns = TRACK_COLUMNS[track];
   return { failures: record[columns.failures], lockedUntil: record[columns.lock] };
 }

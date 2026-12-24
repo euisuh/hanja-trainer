@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { ApiClientError, apiClient } from "../../lib/apiClient";
-import type { PublicProfile } from "../../../shared/api";
+import type { CreateProfileRequest, PublicProfile } from "../../../shared/api";
 import { useFocusTrap } from "../../lib/useFocusTrap";
 import { Keypad } from "../pin/Keypad";
 
@@ -10,11 +10,10 @@ function limitedName(value: string): string {
   return [...value].slice(0, 24).join("");
 }
 
-function failureMessage(caught: unknown): string {
+function failureMessage(caught: Error | null): string {
   if (caught instanceof ApiClientError && caught.code === "admin_pin_required") return "프로필을 추가하려면 먼저 관리자 PIN을 설정해 주세요.";
   if (caught instanceof ApiClientError && caught.code === "profile_limit") return "프로필은 최대 5개까지 만들 수 있습니다.";
-  if (caught instanceof Error) return caught.message;
-  return "프로필을 변경하지 못했습니다.";
+  return caught?.message ?? "프로필을 변경하지 못했습니다.";
 }
 
 export function ProfileSettings() {
@@ -42,9 +41,15 @@ export function ProfileSettings() {
 
   useEffect(() => {
     const controller = new AbortController();
-    void apiClient.profiles(controller.signal).then((result) => setProfiles(result.profiles)).catch((caught: unknown) => {
-      if (!controller.signal.aborted) setMessage(failureMessage(caught));
-    });
+    async function loadProfiles() {
+      try {
+        const result = await apiClient.profiles(controller.signal);
+        setProfiles(result.profiles);
+      } catch (caught) {
+        if (!controller.signal.aborted) setMessage(failureMessage(caught instanceof Error ? caught : null));
+      }
+    }
+    void loadProfiles();
     return () => controller.abort();
   }, []);
 
@@ -85,7 +90,7 @@ export function ProfileSettings() {
       resetCreate();
       setMessage(`${target.name}의 PIN을 재설정했습니다.`);
     } catch (caught) {
-      setMessage(failureMessage(caught));
+      setMessage(failureMessage(caught instanceof Error ? caught : null));
     } finally {
       setPending(false);
     }
@@ -97,12 +102,14 @@ export function ProfileSettings() {
     setPending(true);
     setMessage("");
     try {
-      await apiClient.createProfile({ name: trimmed, ...(pinValue ? { pin: pinValue } : {}) });
+      const request: CreateProfileRequest = { name: trimmed };
+      if (pinValue) request.pin = pinValue;
+      await apiClient.createProfile(request);
       await refresh();
       resetCreate();
       setMessage(`${trimmed} 프로필을 만들었습니다.`);
     } catch (caught) {
-      setMessage(failureMessage(caught));
+      setMessage(failureMessage(caught instanceof Error ? caught : null));
     } finally {
       setPending(false);
     }
@@ -138,7 +145,7 @@ export function ProfileSettings() {
       setRenameId(null);
       setMessage(`${trimmed}(으)로 이름을 바꿨습니다.`);
     } catch (caught) {
-      setMessage(failureMessage(caught));
+      setMessage(failureMessage(caught instanceof Error ? caught : null));
     } finally {
       setPending(false);
     }
@@ -155,7 +162,7 @@ export function ProfileSettings() {
       setDeleteTarget(null);
       setMessage(`${deletedName} 프로필을 삭제했습니다.`);
     } catch (caught) {
-      setMessage(failureMessage(caught));
+      setMessage(failureMessage(caught instanceof Error ? caught : null));
     } finally {
       setPending(false);
     }
