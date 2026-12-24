@@ -59,15 +59,35 @@ copied D1 contents, so Worker-side throttling applies independently to each prof
 Activity extends a two-hour session window, while closing the browser clears
 the session.
 
-After 11 wrong PINs a profile no longer unlocks by PIN for callers without a
-device cookie for that profile; a trusted device keeps the backoff but is never
-disabled, so anonymous guesses cannot lock out the owner's devices. The admin
-then uses the one-time recovery code, which has its own backoff, and
+PIN guesses are counted on separate tracks, so nobody's failures refill or
+trigger another's backoff. A caller is *trusted* when it presents a device
+credential for that profile (the `hanja_device` cookie, or the
+`x-hanja-device` header for native clients) or an existing session.
+
+- Trusted failures use `pin_failures` / `pin_locked_until`: exponential backoff
+  up to 15 minutes, never disabled.
+- Everyone else uses `untrusted_pin_failures` / `untrusted_locked_until`: the
+  same backoff, and after 11 failures PIN unlock is disabled for untrusted
+  callers (403 `pin_disabled`). A trusted unlock does not refill this counter;
+  setting or changing the PIN, an admin reset and a recovery clear it. A
+  successful untrusted unlock also clears it, since that needs the PIN.
+- Recovery-code attempts use their own `recovery_*` counter.
+
+So anonymous guesses can neither lock the owner's devices nor be reset by the
+owner's own unlocks. The admin then uses the one-time recovery code, and
 `/api/pin/recover` returns the next recovery code immediately. Other profiles
-have no recovery code: the admin resets a child's PIN with
-`POST /api/profiles/:id/pin` (`{"pin":"1234"}`), which also ends that profile's
-sessions and device cookies. `GET /api/pin/state` reports `disabled: true` when
-the PIN is disabled for the caller.
+have no recovery code: the admin resets a child's PIN in Settings ("PIN 재설정"
+next to the profile) or with `POST /api/profiles/:id/pin`
+(`{"pin":"1234"}`), which also ends that profile's sessions and device
+credentials. The unlock screen tells a disabled non-admin profile to ask the
+admin instead of offering a recovery code. `GET /api/pin/state` reports
+`disabled: true` when the PIN is disabled for the caller.
+
+Native clients receive a signed `deviceToken` (valid about 400 days, separate
+from the session token) in the unlock and recover responses, keep one per
+profile in app storage, and send them comma-separated in `x-hanja-device`. That
+makes the app a trusted device, so anonymous web guesses cannot disable its
+PIN unlock.
 
 Native clients cannot use the `SameSite=Strict` cookie. They send
 `x-hanja-session-transport: bearer` to `POST /api/profiles/select`,

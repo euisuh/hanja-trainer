@@ -111,7 +111,7 @@ test("switches profiles without leaking progress or browser state", async ({ pag
   await page.keyboard.type("0000");
   await expect(page.locator(".pin-message")).toContainText("초 후 다시 시도할 수 있습니다.");
 
-  executeSql("UPDATE profile SET pin_failures = 0, pin_locked_until = NULL WHERE id = 1;");
+  executeSql("UPDATE profile SET pin_failures = 0, pin_locked_until = NULL, untrusted_pin_failures = 0, untrusted_locked_until = NULL WHERE id = 1;");
   await page.getByRole("button", { name: "프로필 선택" }).click();
   let releaseUnlock!: () => void;
   let unlockStarted!: () => void;

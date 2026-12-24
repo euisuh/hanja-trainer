@@ -161,3 +161,44 @@ test("a locked PIN does not block admin recovery", async ({ page }) => {
   await page.getByRole("button", { name: "PIN 재설정" }).click();
   await expect(page.locator(".pin-recovery code")).toHaveText(/^[A-HJ-NP-Z2-9]{10}$/u);
 });
+
+test("a child whose PIN was disabled asks the admin, who resets it in settings", async ({ page }) => {
+  execFileSync(npx, ["wrangler", "d1", "execute", "hanja", "--local", "--command", "UPDATE profile SET onboarded_at = 1 WHERE id = 1"], { cwd: process.cwd(), stdio: "pipe" });
+  await page.goto("/settings");
+  await page.getByRole("button", { name: "PIN 설정" }).click();
+  await page.keyboard.type("1234");
+  await page.keyboard.type("1234");
+  await expect(page.locator(".pin-recovery code")).toHaveText(/^[A-HJ-NP-Z2-9]{10}$/u);
+  await page.getByRole("button", { name: "확인했습니다" }).click();
+  await page.keyboard.type("1234");
+  await expect(page.getByRole("heading", { name: "설정" })).toBeVisible();
+
+  const created = await browserRequest(page, "/api/profiles", "POST", { name: "아이", pin: "4321" });
+  expect(created.status).toBe(201);
+  // SAFETY: Asserted successful profile creation, whose response carries the ID.
+  const childId = (created.body as { id: number }).id;
+  execFileSync(npx, ["wrangler", "d1", "execute", "hanja", "--local", "--command", `UPDATE profile SET untrusted_pin_failures = 11 WHERE id = ${childId}`], { cwd: process.cwd(), stdio: "pipe" });
+
+  const digits = async (pin: string) => { for (const digit of pin) await page.getByRole("button", { name: digit, exact: true }).click(); };
+  await page.getByRole("button", { name: "프로필 전환" }).click();
+  await page.getByRole("button", { name: "아이, PIN 필요" }).click();
+  await digits("4321");
+  // No recovery form: only the admin has a recovery code.
+  await expect(page.getByText("관리자에게 PIN 재설정을 요청하세요.").first()).toBeVisible();
+  await expect(page.getByRole("textbox", { name: "복구 코드를 입력하세요." })).toHaveCount(0);
+
+  await page.getByRole("button", { name: "프로필 선택" }).click();
+  await page.getByRole("button", { name: "나, PIN 필요" }).click();
+  await digits("1234");
+  await page.goto("/settings");
+  await page.getByRole("button", { name: "아이 PIN 재설정" }).click();
+  await digits("5678");
+  await digits("5678");
+  await expect(page.locator(".profile-setting__message")).toHaveText("아이의 PIN을 재설정했습니다.");
+
+  await page.getByRole("button", { name: "프로필 전환" }).click();
+  await page.getByRole("button", { name: "아이, PIN 필요" }).click();
+  await digits("5678");
+  await expect.poll(async () => (await browserRequest(page, "/api/profile", "GET")).status).toBe(200);
+  await expect(page.locator(".unlock-screen, .profile-picker")).toHaveCount(0);
+});

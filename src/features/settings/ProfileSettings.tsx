@@ -27,6 +27,7 @@ export function ProfileSettings() {
   const [renameId, setRenameId] = useState<number | null>(null);
   const [renameName, setRenameName] = useState("");
   const [deleteTarget, setDeleteTarget] = useState<PublicProfile | null>(null);
+  const [resetTarget, setResetTarget] = useState<PublicProfile | null>(null);
   const [pending, setPending] = useState(false);
   const [message, setMessage] = useState("");
   const cancelDelete = useRef<HTMLButtonElement>(null);
@@ -73,6 +74,21 @@ export function ProfileSettings() {
     setPinStage(null);
     setPin("");
     setFirstPin("");
+    setResetTarget(null);
+  }
+
+  async function resetPin(target: PublicProfile, pinValue: string) {
+    setPending(true);
+    setMessage("");
+    try {
+      await apiClient.resetProfilePin(target.id, pinValue);
+      resetCreate();
+      setMessage(`${target.name}의 PIN을 재설정했습니다.`);
+    } catch (caught) {
+      setMessage(failureMessage(caught));
+    } finally {
+      setPending(false);
+    }
   }
 
   async function create(pinValue?: string) {
@@ -107,7 +123,8 @@ export function ProfileSettings() {
       setMessage("PIN이 일치하지 않습니다. 다시 입력해 주세요.");
       return;
     }
-    await create(value);
+    if (resetTarget) await resetPin(resetTarget, value);
+    else await create(value);
   }
 
   async function saveRename(profileId: number) {
@@ -166,6 +183,7 @@ export function ProfileSettings() {
                     <span><strong>{profile.name}</strong>{profile.isAdmin && <small>관리자</small>}</span>
                     <div>
                       <button disabled={pending} onClick={() => { setRenameId(profile.id); setRenameName(profile.name); setMessage(""); }} type="button" aria-label={`${profile.name} 이름 변경`}>이름 변경</button>
+                      {!profile.isAdmin && <button disabled={pending} onClick={() => { resetCreate(); setResetTarget(profile); setPinStage("first"); setMessage(""); }} type="button" aria-label={`${profile.name} PIN 재설정`}>PIN 재설정</button>}
                       {!profile.isAdmin && <button className="profile-setting__delete" disabled={pending} onClick={(event) => { deleteTrigger.current = event.currentTarget; setDeleteTarget(profile); }} type="button" aria-label={`${profile.name} 프로필 삭제`}>삭제</button>}
                     </div>
                   </>
@@ -184,7 +202,13 @@ export function ProfileSettings() {
             </div>
           )}
 
-          {createOpen ? (
+          {resetTarget ? (
+            <div className="profile-setting__create">
+              <strong>{resetTarget.name} {pinStage === "first" ? "새 PIN 입력" : "새 PIN 확인"}</strong>
+              <Keypad disabled={pending} onChange={setPin} onComplete={completePin} value={pin} />
+              <button disabled={pending} onClick={resetCreate} type="button">재설정 취소</button>
+            </div>
+          ) : createOpen ? (
             <div className="profile-setting__create">
               {pinStage ? (
                 <>

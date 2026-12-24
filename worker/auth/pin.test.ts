@@ -141,7 +141,7 @@ describe("device PIN", () => {
     const now = Date.now();
     await setDevicePin(env.DB, 1, "1234", undefined, now);
     for (let attempt = 0; attempt < 3; attempt += 1) {
-      await expect(unlockDevice(env.DB, 1, "0000", now)).rejects.toMatchObject({ code: "invalid_pin" });
+      await expect(unlockDevice(env.DB, 1, "0000", now, undefined, true)).rejects.toMatchObject({ code: "invalid_pin" });
     }
     await expect(setDevicePin(env.DB, 1, "5678", "0000", now)).rejects.toMatchObject({ code: "invalid_current_pin" });
     await expect(removeDevicePin(env.DB, 1, "0000", now)).rejects.toMatchObject({ code: "pin_locked", retryAfter: 60 });
@@ -245,8 +245,8 @@ describe("device PIN", () => {
     for (let failure = 0; failure < 5; failure += 1) {
       await expect(unlockDevice(fixture.env.DB, profileId, "9999", now)).rejects.toMatchObject({ status: failure === 4 ? 429 : 401 });
     }
-    expect(await readPinRecord(fixture.env.DB, 1)).toMatchObject({ pin_failures: 0, pin_locked_until: null });
-    expect(await readPinRecord(fixture.env.DB, profileId)).toMatchObject({ pin_failures: 5, pin_locked_until: now + 60_000 });
+    expect(await readPinRecord(fixture.env.DB, 1)).toMatchObject({ untrusted_pin_failures: 0, untrusted_locked_until: null });
+    expect(await readPinRecord(fixture.env.DB, profileId)).toMatchObject({ untrusted_pin_failures: 5, untrusted_locked_until: now + 60_000, pin_failures: 0, pin_locked_until: null });
 
     const adminCookie = cookie(await routeApiRequest(request("/api/pin/unlock", "POST", { profileId: 1, pin: "1234" }), fixture.env, now));
     const removal = await routeApiRequest(request("/api/pin", "DELETE", { currentPin: "1234" }, adminCookie), fixture.env, now);
@@ -266,7 +266,7 @@ describe("device PIN", () => {
     const wrongCode = await routeApiRequest(request("/api/pin/recover", "POST", { profileId: 1, code: "AAAAAAAAAA", pin: "4321" }), fixture.env, now);
     expect(wrongCode.status).toBe(wrongPin.status);
     expect(await wrongCode.json()).toEqual(await wrongPin.json());
-    expect(await readPinRecord(fixture.env.DB, 1)).toMatchObject({ pin_failures: 1, pin_locked_until: null, recovery_failures: 1, recovery_locked_until: null });
+    expect(await readPinRecord(fixture.env.DB, 1)).toMatchObject({ untrusted_pin_failures: 1, untrusted_locked_until: null, pin_failures: 0, recovery_failures: 1, recovery_locked_until: null });
 
     const before = await readPinRecord(fixture.env.DB, 1);
     const missing = await routeApiRequest(request("/api/pin/recover", "POST", { profileId: 1, code: recoveryCode }), fixture.env, now);
@@ -327,14 +327,14 @@ describe("device PIN", () => {
     for (let attempt = 0; attempt < 5; attempt += 1) {
       await routeApiRequest(request("/api/pin/unlock", "POST", { profileId: 1, pin: "9999" }), fixture.env, now);
     }
-    expect(await readPinRecord(fixture.env.DB, 1)).toMatchObject({ pin_failures: 5, pin_locked_until: now + 60_000, recovery_failures: 0 });
+    expect(await readPinRecord(fixture.env.DB, 1)).toMatchObject({ untrusted_pin_failures: 5, untrusted_locked_until: now + 60_000, pin_failures: 0, recovery_failures: 0 });
     const pinLocked = await routeApiRequest(request("/api/pin/unlock", "POST", { profileId: 1, pin: "1234" }), fixture.env, now + 1);
     expect(pinLocked.status).toBe(429);
 
     // Recovery still works while the PIN is locked.
     const recovered = await routeApiRequest(request("/api/pin/recover", "POST", { profileId: 1, code: recoveryCode, pin: "4321" }), fixture.env, now + 1);
     expect(recovered.status).toBe(200);
-    expect(await readPinRecord(fixture.env.DB, 1)).toMatchObject({ pin_failures: 0, pin_locked_until: null, recovery_failures: 0 });
+    expect(await readPinRecord(fixture.env.DB, 1)).toMatchObject({ pin_failures: 0, pin_locked_until: null, untrusted_pin_failures: 0, untrusted_locked_until: null, recovery_failures: 0 });
   });
 
   it("backs off wrong recovery codes on their own counter", async () => {
@@ -361,9 +361,9 @@ describe("device PIN", () => {
     let now = 2_500_000_000_000;
     for (let failure = 1; failure <= 11; failure += 1) {
       await expect(unlockDevice(fixture.env.DB, 1, "9999", now, wrong)).rejects.toBeInstanceOf(PinError);
-      now = (await readPinRecord(fixture.env.DB, 1)).pin_locked_until ?? now;
+      now = (await readPinRecord(fixture.env.DB, 1)).untrusted_locked_until ?? now;
     }
-    expect(await readPinRecord(fixture.env.DB, 1)).toMatchObject({ pin_failures: 11 });
+    expect(await readPinRecord(fixture.env.DB, 1)).toMatchObject({ untrusted_pin_failures: 11, pin_failures: 0 });
     await expect(unlockDevice(fixture.env.DB, 1, "1234", now + 3_600_000)).rejects.toMatchObject({ status: 403, code: "pin_disabled" });
     expect(await (await routeApiRequest(request("/api/pin/state"), fixture.env, now + 3_600_000)).json()).toMatchObject({ enabled: true, disabled: true });
 
@@ -386,7 +386,7 @@ describe("device PIN", () => {
     let at = now;
     for (let failure = 1; failure <= 11; failure += 1) {
       await expect(unlockDevice(fixture.env.DB, childId, "0000", at, wrong)).rejects.toBeInstanceOf(PinError);
-      at = (await readPinRecord(fixture.env.DB, childId)).pin_locked_until ?? at;
+      at = (await readPinRecord(fixture.env.DB, childId)).untrusted_locked_until ?? at;
     }
     at += 3_600_000;
     await expect(unlockDevice(fixture.env.DB, childId, "2468", at)).rejects.toMatchObject({ status: 403, code: "pin_disabled" });
@@ -395,7 +395,7 @@ describe("device PIN", () => {
     // A device cookie for the same profile keeps the PIN usable; the cookie of another profile does not.
     const trusted = await routeApiRequest(request("/api/pin/unlock", "POST", { profileId: childId, pin: "2468" }, childDevice), fixture.env, at);
     expect(trusted.status).toBe(200);
-    fixture.sqlite.prepare("UPDATE profile SET pin_failures = 11, pin_locked_until = NULL WHERE id = ?").run(childId);
+    fixture.sqlite.prepare("UPDATE profile SET untrusted_pin_failures = 11, untrusted_locked_until = NULL WHERE id = ?").run(childId);
     const adminUnlock = await routeApiRequest(request("/api/pin/unlock", "POST", { profileId: 1, pin: "1234" }), fixture.env, at);
     const adminDevice = adminUnlock.headers.getSetCookie().find((value) => value.startsWith("hanja_device="))!.split(";", 1)[0];
     const adminNow = cookie(adminUnlock);
@@ -409,8 +409,59 @@ describe("device PIN", () => {
     expect((await routeApiRequest(request("/api/profiles/1/pin", "POST", { pin: "1357" }, adminNow), fixture.env, at)).status).toBe(409);
     const reset = await routeApiRequest(request(`/api/profiles/${childId}/pin`, "POST", { pin: "1357" }, adminNow), fixture.env, at);
     expect(reset.status).toBe(200);
-    expect(await readPinRecord(fixture.env.DB, childId)).toMatchObject({ pin_failures: 0, pin_locked_until: null });
+    expect(await readPinRecord(fixture.env.DB, childId)).toMatchObject({ pin_failures: 0, pin_locked_until: null, untrusted_pin_failures: 0, untrusted_locked_until: null });
     await expect(unlockDevice(fixture.env.DB, childId, "1357", at)).resolves.toHaveProperty("token");
+  });
+
+  it("keeps the untrusted hard limit through trusted unlocks and never lets anonymous failures lock a trusted device", async () => {
+    const fixture = setup(); databases.push(fixture.sqlite);
+    const now = 2_800_000_000_000;
+    await routeApiRequest(request("/api/pin", "POST", { pin: "1234" }), fixture.env, now);
+    const device = (await routeApiRequest(request("/api/pin/unlock", "POST", { profileId: 1, pin: "1234" }), fixture.env, now))
+      .headers.getSetCookie().find((value) => value.startsWith("hanja_device="))!.split(";", 1)[0];
+    const wrong = async () => new Uint8Array(32);
+    let at = now;
+    for (let failure = 1; failure <= 11; failure += 1) {
+      await expect(unlockDevice(fixture.env.DB, 1, "9999", at, wrong)).rejects.toBeInstanceOf(PinError);
+      at = (await readPinRecord(fixture.env.DB, 1)).untrusted_locked_until ?? at;
+    }
+    // Anonymous guesses 5-10 backed off the untrusted track only: the owner's device still unlocks at once.
+    expect(await readPinRecord(fixture.env.DB, 1)).toMatchObject({ untrusted_pin_failures: 11, pin_failures: 0, pin_locked_until: null });
+    const owner = await routeApiRequest(request("/api/pin/unlock", "POST", { profileId: 1, pin: "1234" }, device), fixture.env, now + 1);
+    expect(owner.status).toBe(200);
+    // The owner's success does not refill the anonymous guess budget.
+    expect(await readPinRecord(fixture.env.DB, 1)).toMatchObject({ untrusted_pin_failures: 11 });
+    await expect(unlockDevice(fixture.env.DB, 1, "1234", at + 3_600_000)).rejects.toMatchObject({ status: 403, code: "pin_disabled" });
+    // A trusted wrong PIN counts on the trusted track only.
+    await routeApiRequest(request("/api/pin/unlock", "POST", { profileId: 1, pin: "9999" }, device), fixture.env, now + 2);
+    expect(await readPinRecord(fixture.env.DB, 1)).toMatchObject({ untrusted_pin_failures: 11, pin_failures: 1 });
+  });
+
+  it("lets a native client prove trust with the device token and keeps it usable after the hard limit", async () => {
+    const fixture = setup(); databases.push(fixture.sqlite);
+    const now = 2_900_000_000_000;
+    await routeApiRequest(request("/api/pin", "POST", { pin: "1234" }), fixture.env, now);
+    const native = (body: unknown, device?: string) => {
+      const headers = new Headers({ "content-type": "application/json", origin: "capacitor://localhost", "x-hanja-profile-id": "1" });
+      if (device) headers.set("x-hanja-device", device);
+      return new Request("https://test/api/pin/unlock", { method: "POST", headers, body: JSON.stringify(body) });
+    };
+    const first = await routeApiRequest(native({ profileId: 1, pin: "1234" }), fixture.env, now);
+    const { deviceToken, sessionToken } = await first.json() as { deviceToken?: string; sessionToken?: string };
+    expect(deviceToken).toMatch(/^1\.\d+\.[\w-]+$/u);
+    expect(sessionToken).toBeDefined();
+    expect(deviceToken).not.toBe(sessionToken);
+
+    const wrong = async () => new Uint8Array(32);
+    let at = now;
+    for (let failure = 1; failure <= 11; failure += 1) {
+      await expect(unlockDevice(fixture.env.DB, 1, "9999", at, wrong)).rejects.toBeInstanceOf(PinError);
+      at = (await readPinRecord(fixture.env.DB, 1)).untrusted_locked_until ?? at;
+    }
+    expect((await routeApiRequest(native({ profileId: 1, pin: "1234" }), fixture.env, at + 3_600_000)).status).toBe(403);
+    expect((await routeApiRequest(native({ profileId: 1, pin: "1234" }, "1.9999999999999.forged"), fixture.env, at + 3_600_000)).status).toBe(403);
+    expect((await routeApiRequest(native({ profileId: 1, pin: "1234" }, sessionToken), fixture.env, at + 3_600_000)).status).toBe(403);
+    expect((await routeApiRequest(native({ profileId: 1, pin: "1234" }, deviceToken), fixture.env, at + 3_600_000)).status).toBe(200);
   });
 
   it("shows lock state on /api/pin/state only to callers holding a session or device cookie", async () => {
@@ -425,8 +476,15 @@ describe("device PIN", () => {
     }
     const anonymous = await routeApiRequest(request("/api/pin/state"), fixture.env, now + 1);
     expect(await anonymous.json()).toEqual({ enabled: true, locked: false, lockedUntil: null });
+    // Anonymous failures never lock the owner's device.
     const device = await routeApiRequest(request("/api/pin/state", "GET", undefined, deviceCookie), fixture.env, now + 1);
-    expect(await device.json()).toEqual({ enabled: true, locked: true, lockedUntil: now + 60_000 });
+    expect(await device.json()).toEqual({ enabled: true, locked: false, lockedUntil: null });
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      await routeApiRequest(request("/api/pin/unlock", "POST", { profileId: 1, pin: "9999" }, deviceCookie), fixture.env, now);
+    }
+    const locked = await routeApiRequest(request("/api/pin/state", "GET", undefined, deviceCookie), fixture.env, now + 1);
+    expect(await locked.json()).toEqual({ enabled: true, locked: true, lockedUntil: now + 60_000 });
+    expect(await (await routeApiRequest(request("/api/pin/state"), fixture.env, now + 1)).json()).toEqual({ enabled: true, locked: false, lockedUntil: null });
   });
 
   it("backfills a recovery code on the next successful legacy admin unlock", async () => {
@@ -453,19 +511,19 @@ describe("device PIN", () => {
     const wrong = async () => { derives += 1; return new Uint8Array(32); };
 
     for (let failure = 1; failure <= 4; failure += 1) {
-      await expect(unlockDevice(fixture.env.DB, 1, "9999", now, wrong)).rejects.toMatchObject({ status: 401 });
+      await expect(unlockDevice(fixture.env.DB, 1, "9999", now, wrong, true)).rejects.toMatchObject({ status: 401 });
     }
-    await expect(unlockDevice(fixture.env.DB, 1, "9999", now, wrong)).rejects.toMatchObject({ status: 429, retryAfter: 60 });
+    await expect(unlockDevice(fixture.env.DB, 1, "9999", now, wrong, true)).rejects.toMatchObject({ status: 429, retryAfter: 60 });
     const beforeLockedAttempt = derives;
-    await expect(unlockDevice(fixture.env.DB, 1, "9999", now + 1, wrong)).rejects.toMatchObject({ status: 429, retryAfter: 60 });
+    await expect(unlockDevice(fixture.env.DB, 1, "9999", now + 1, wrong, true)).rejects.toMatchObject({ status: 429, retryAfter: 60 });
     expect(derives).toBe(beforeLockedAttempt);
 
     for (const delay of [120, 240, 480, 900, 900]) {
       now = (await readPinRecord(fixture.env.DB, 1)).pin_locked_until!;
-      await expect(unlockDevice(fixture.env.DB, 1, "9999", now, wrong)).rejects.toMatchObject({ status: 429, retryAfter: delay });
+      await expect(unlockDevice(fixture.env.DB, 1, "9999", now, wrong, true)).rejects.toMatchObject({ status: 429, retryAfter: delay });
     }
     now = (await readPinRecord(fixture.env.DB, 1)).pin_locked_until!;
-    await unlockDevice(fixture.env.DB, 1, "1234", now);
+    await unlockDevice(fixture.env.DB, 1, "1234", now, undefined, true);
     expect(await readPinRecord(fixture.env.DB, 1)).toMatchObject({ pin_failures: 0, pin_locked_until: null });
   });
 
@@ -481,11 +539,11 @@ describe("device PIN", () => {
       correctStarted();
       await held;
       return derivePinHash(pin, salt, iterations);
-    });
+    }, true);
     await started;
 
     const wrong = async () => new Uint8Array(32);
-    const failures = await Promise.allSettled(Array.from({ length: 5 }, () => unlockDevice(fixture.env.DB, 1, "9999", now, wrong)));
+    const failures = await Promise.allSettled(Array.from({ length: 5 }, () => unlockDevice(fixture.env.DB, 1, "9999", now, wrong, true)));
     expect(failures.filter((result) => result.status === "rejected" && result.reason instanceof PinError && result.reason.status === 401)).toHaveLength(4);
     expect(failures.filter((result) => result.status === "rejected" && result.reason instanceof PinError && result.reason.status === 429)).toHaveLength(1);
     expect(await readPinRecord(fixture.env.DB, 1)).toMatchObject({ pin_failures: 5, pin_locked_until: now + 60_000 });

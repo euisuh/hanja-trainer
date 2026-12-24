@@ -1,6 +1,7 @@
 /* oxlint-disable anti-slop/no-unknown-parameters, anti-slop/no-runtime-typeof, anti-slop/require-safety-comment-for-type-assertion, anti-slop/no-unsafe-dictionary-type, anti-slop/no-conditional-empty-object-spread -- Existing transport/error boundary predates changed-file lint; this adds one typed endpoint. */
-import { PROFILE_EXPECTATION_HEADER, SESSION_TOKEN_HEADER, SESSION_TRANSPORT_HEADER, type CharacterDetailResponse, type ConversationCheckin, type ConversationProgressResponse, type ConversationSessionResponse, type ConversationStatsResponse, type CreateProfileRequest, type CreateSessionRequest, type CurriculumResponse, type DueReviewsResponse, type ManagedProfile, type OnboardingStateResponse, type PatchSettingsRequest, type PinStateResponse, type PlacementAnswer, type PlacementScoreResponse, type ProfileResponse, type ProfilesResponse, type RenameProfileRequest, type SettingsResponse, type StartSessionRequest, type StartSessionResponse, type StatsResponse, type SubmitConversationAttemptRequest, type SubmitConversationAttemptResponse, type SubmitConversationCheckinRequest, type SubmitReviewRequest, type SubmitReviewResponse, type UnitStudyResponse, type UnitTestAnswer, type UnitTestResult } from "../../shared/api";
+import { DEVICE_HEADER, PROFILE_EXPECTATION_HEADER, SESSION_TOKEN_HEADER, SESSION_TRANSPORT_HEADER, type CharacterDetailResponse, type ConversationCheckin, type ConversationProgressResponse, type ConversationSessionResponse, type ConversationStatsResponse, type CreateProfileRequest, type CreateSessionRequest, type CurriculumResponse, type DueReviewsResponse, type ManagedProfile, type OnboardingStateResponse, type PatchSettingsRequest, type PinStateResponse, type PlacementAnswer, type PlacementScoreResponse, type ProfileResponse, type ProfilesResponse, type RenameProfileRequest, type SettingsResponse, type StartSessionRequest, type StartSessionResponse, type StatsResponse, type SubmitConversationAttemptRequest, type SubmitConversationAttemptResponse, type SubmitConversationCheckinRequest, type SubmitReviewRequest, type SubmitReviewResponse, type UnitStudyResponse, type UnitTestAnswer, type UnitTestResult } from "../../shared/api";
 import { apiUrl } from "../platform/apiUrl";
+import { deviceHeader, rememberDeviceToken } from "../platform/deviceToken";
 import { discardSessionToken, getSessionToken, nativeShell, renewSessionToken, setSessionToken } from "../platform/sessionToken";
 import { TRACKS, type Track } from "../../shared/types";
 import type { ConversationChunk, ConversationScene, ConversationSceneTurn, ConversationUnit } from "../../shared/types";
@@ -84,6 +85,8 @@ function requestJson<T>(path: string, init?: RequestInit, notifyAuth = true, pro
   const native = nativeShell();
   const sentToken = native ? getSessionToken() : null;
   if (sentToken !== null) headers.set("authorization", `Bearer ${sentToken}`);
+  const device = native ? deviceHeader() : null;
+  if (device !== null) headers.set(DEVICE_HEADER, device);
   const callerSignal = init?.signal;
   const abort = () => controller.abort();
   if (callerSignal?.aborted) abort();
@@ -162,6 +165,7 @@ function credentialHeaders(): HeadersInit {
 // Sign-in responses carry `sessionToken` only for bearer transport; web keeps the cookie.
 function keepSessionToken<T extends object>(body: T): T {
   if (nativeShell() && "sessionToken" in body && typeof body.sessionToken === "string") setSessionToken(body.sessionToken);
+  if (nativeShell() && "deviceToken" in body && typeof body.deviceToken === "string") rememberDeviceToken(body.deviceToken);
   return body;
 }
 

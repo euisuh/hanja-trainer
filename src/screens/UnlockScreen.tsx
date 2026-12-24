@@ -10,6 +10,8 @@ import { DemoEntry } from "../features/demo/DemoEntry";
 import "../features/pin/pin.css";
 
 const DISABLED_MESSAGE = "PIN 입력이 비활성화되었습니다. 복구 코드를 사용하세요.";
+// Only the admin has a recovery code; everyone else needs the admin to set a new PIN.
+const ASK_ADMIN_MESSAGE = "관리자에게 PIN 재설정을 요청하세요.";
 
 type UnlockScreenProps = {
   disabled?: boolean;
@@ -27,7 +29,8 @@ export function UnlockScreen({ disabled = false, lockedUntil: initialLockedUntil
     ? `잠시 기다려 주세요. ${Math.ceil((initialLockedUntil - Date.now()) / 1_000)}초 후 다시 시도할 수 있습니다.`
     : "");
   const [pending, setPending] = useState(false);
-  const [recovering, setRecovering] = useState(disabled);
+  const [recovering, setRecovering] = useState(disabled && profile.isAdmin);
+  const [askAdmin, setAskAdmin] = useState(disabled && !profile.isAdmin);
   const [code, setCode] = useState("");
   const [issuedRecoveryCode, setIssuedRecoveryCode] = useState("");
   const pendingRef = useRef(false);
@@ -87,10 +90,10 @@ export function UnlockScreen({ disabled = false, lockedUntil: initialLockedUntil
       if (wait) setPinLockedUntil(Date.now() + wait * 1_000);
       const invalidPin = caught instanceof ApiClientError && caught.code === "invalid_pin";
       const pinDisabled = caught instanceof ApiClientError && caught.code === "pin_disabled";
-      if (pinDisabled) setRecovering(true);
+      if (pinDisabled) { if (profile.isAdmin) setRecovering(true); else setAskAdmin(true); }
       const message = wait
         ? `잠시 기다려 주세요. ${wait}초 후 다시 시도할 수 있습니다.`
-        : pinDisabled ? DISABLED_MESSAGE
+        : pinDisabled ? profile.isAdmin ? DISABLED_MESSAGE : ASK_ADMIN_MESSAGE
         : invalidPin ? "PIN이 올바르지 않습니다." : caught instanceof Error ? caught.message : "PIN을 확인하지 못했습니다.";
       setError(wait ? "" : message);
       setAnnouncement(message);
@@ -159,7 +162,7 @@ export function UnlockScreen({ disabled = false, lockedUntil: initialLockedUntil
             <button className="pin-action" disabled={pending || Boolean(recoveryRemaining) || code.length !== 10} type="submit">PIN 재설정</button>
             <button className="pin-action pin-action--secondary" disabled={pending} onClick={() => { setRecovering(false); setCode(""); setError(""); }} type="button">PIN 입력으로 돌아가기</button>
           </form>
-        ) : (
+        ) : askAdmin ? <p className="pin-message" role="alert">{ASK_ADMIN_MESSAGE}</p> : (
           <>
             <p>4자리 PIN을 입력하세요.</p>
             <Keypad disabled={pending || Boolean(pinRemaining)} key={shakeKey} onChange={setPin} onComplete={submit} shakeKey={shakeKey} value={pin} />
