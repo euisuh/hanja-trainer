@@ -3,7 +3,7 @@ import { DatabaseSync, type SQLInputValue } from "node:sqlite";
 import { afterEach, describe, expect, it } from "vitest";
 import { routeApiRequest } from "../api/router";
 import { applyMigrations } from "../test/schema";
-import { derivePinHash, PIN_ITERATIONS, PIN_SESSION_MS, PinError, readPinRecord, removeDevicePin, setDevicePin, unlockDevice } from "./pin";
+import { derivePinHash, PIN_ITERATIONS, PIN_SESSION_MS, PinError, readPinRecord, removeDevicePin, resetProfilePin, setDevicePin, unlockDevice, verifyDevice } from "./pin";
 
 function result<T>(results: T[], changes = 0): D1Result<T> {
   return { results, success: true, meta: { duration: 0, size_after: 0, rows_read: 0, rows_written: changes, last_row_id: 0, changed_db: changes > 0, changes } };
@@ -462,6 +462,24 @@ describe("device PIN", () => {
     expect((await routeApiRequest(native({ profileId: 1, pin: "1234" }, "1.9999999999999.forged"), fixture.env, at + 3_600_000)).status).toBe(403);
     expect((await routeApiRequest(native({ profileId: 1, pin: "1234" }, sessionToken), fixture.env, at + 3_600_000)).status).toBe(403);
     expect((await routeApiRequest(native({ profileId: 1, pin: "1234" }, deviceToken), fixture.env, at + 3_600_000)).status).toBe(200);
+  });
+
+  it("finds the target profile's device token even behind more than 8 other tokens", async () => {
+    const fixture = setup(); databases.push(fixture.sqlite);
+    const now = 2_900_000_000_000;
+    await routeApiRequest(request("/api/pin", "POST", { pin: "1234" }), fixture.env, now);
+    const { deviceToken } = await (await routeApiRequest(
+      new Request("https://test/api/pin/unlock", { method: "POST", headers: { "content-type": "application/json", origin: "capacitor://localhost", "x-hanja-profile-id": "1" }, body: JSON.stringify({ profileId: 1, pin: "1234" }) }),
+      fixture.env, now)).json() as { deviceToken: string };
+    const stale = Array.from({ length: 9 }, (_, i) => `${i + 100}.9999999999999.stale`);
+    const device = [...stale, deviceToken].join(",");
+    expect(await verifyDevice(fixture.env.DB, { cookie: null, authorization: null, device }, now, 1)).toBe(true);
+    expect(await verifyDevice(fixture.env.DB, { cookie: null, authorization: null, device: stale.join(",") }, now, 1)).toBe(false);
+  });
+
+  it("reports 404 when the admin PIN reset target no longer exists", async () => {
+    const fixture = setup(); databases.push(fixture.sqlite);
+    await expect(resetProfilePin(fixture.env.DB, 999, "1234", 1)).rejects.toMatchObject({ status: 404 });
   });
 
   it("shows lock state on /api/pin/state only to callers holding a session or device cookie", async () => {

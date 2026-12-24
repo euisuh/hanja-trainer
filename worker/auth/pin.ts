@@ -358,7 +358,8 @@ export function deviceCookie(token: string): string {
 
 // The header may carry several tokens (one per profile unlocked on a native device).
 export async function verifyDevice(db: D1Database, credentials: SessionCredentials, now: number, forProfileId?: number): Promise<boolean> {
-  const tokens = credentials.device?.split(",").slice(0, 8) ?? [cookieValue(credentials.cookie, DEVICE_COOKIE)];
+  // Filter to the target profile before the cap so stale tokens of deleted profiles cannot crowd it out.
+  const tokens = credentials.device?.split(",").filter((token) => forProfileId === undefined || token.startsWith(`${forProfileId}.`)).slice(0, 8) ?? [cookieValue(credentials.cookie, DEVICE_COOKIE)];
   for (const token of tokens) if (await verifyDeviceToken(db, token, now, forProfileId)) return true;
   return false;
 }
@@ -588,10 +589,11 @@ export async function resetProfilePin(db: D1Database, targetId: number, pin: unk
   if (target.is_admin) throw new PinError(409, "admin_profile_protected", "Use the recovery code to reset the admin PIN");
   const credentials = await createPinCredentials(pin, derive);
   // Rotating pin_secret ends every session and device cookie of that profile.
-  await db.prepare(`
+  const result = await db.prepare(`
     UPDATE profile SET pin_hash = ?1, pin_salt = ?2, pin_iterations = ?3, pin_secret = ?4,
       pin_failures = 0, pin_locked_until = NULL, untrusted_pin_failures = 0, untrusted_locked_until = NULL,
         recovery_failures = 0, recovery_locked_until = NULL, updated_at = ?5
     WHERE id = ?6 AND is_admin = 0 AND is_demo = 0
   `).bind(credentials.hash, credentials.salt, credentials.iterations, credentials.secret, now, targetId).run();
+  if (result.meta.changes !== 1) throw new PinError(404, "profile_not_found", "Profile was not found");
 }
