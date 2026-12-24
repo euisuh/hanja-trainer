@@ -79,7 +79,9 @@ Audio needs no CORS because the app plays it through media elements.
 The admin profile has a one-time recovery code. It is shown once, when the admin
 first sets a PIN or, for an admin PIN set before recovery codes existed, after
 the next successful unlock. On the admin unlock screen, "PIN을 잊으셨나요?"
-accepts that code (with the same lockout as PIN attempts), clears the admin PIN
+accepts that code (with its own backoff, independent of PIN attempts, so wrong PINs
+never block recovery; after 11 wrong PINs the admin PIN is disabled until the
+code is used), clears the admin PIN
 and its code, and signs in; the admin can then set a new PIN, which issues a new
 code. Recovery codes exist only for the admin, and the admin cannot reset
 another profile's PIN.

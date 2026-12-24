@@ -32,6 +32,8 @@ export type PinRecord = {
   demo_active_at: number | null;
   pin_failures: number;
   pin_locked_until: number | null;
+  recovery_failures: number;
+  recovery_locked_until: number | null;
   recovery_hash: string | null;
   recovery_salt: string | null;
   recovery_iterations: number | null;
@@ -124,7 +126,7 @@ async function createRecoveryCredentials(derive = derivePinHash) {
 export async function findPinRecord(db: D1Database, profileId: number): Promise<PinRecord | null> {
   return db.prepare(`
     SELECT id, is_admin, is_demo, created_at, updated_at, demo_active_at, pin_hash, pin_salt, pin_iterations, pin_secret, pin_failures, pin_locked_until,
-      recovery_hash, recovery_salt, recovery_iterations
+      recovery_failures, recovery_locked_until, recovery_hash, recovery_salt, recovery_iterations
     FROM profile WHERE id = ?1
   `).bind(profileId).first<PinRecord>();
 }
@@ -151,7 +153,7 @@ export async function listProfiles(db: D1Database): Promise<PublicProfile[]> {
 export async function readOnlyProfile(db: D1Database): Promise<PinRecord | null> {
   const result = await db.prepare(`
     SELECT id, is_admin, is_demo, created_at, updated_at, demo_active_at, pin_hash, pin_salt, pin_iterations, pin_secret, pin_failures, pin_locked_until,
-      recovery_hash, recovery_salt, recovery_iterations
+      recovery_failures, recovery_locked_until, recovery_hash, recovery_salt, recovery_iterations
     FROM profile WHERE is_demo = 0 ORDER BY id LIMIT 2
   `).all<PinRecord>();
   return result.results.length === 1 ? result.results[0] : null;
@@ -190,7 +192,7 @@ export async function setDevicePin(
     const result = await db.prepare(`
       UPDATE profile SET pin_hash = ?1, pin_salt = ?2, pin_iterations = ?3, pin_secret = ?4,
         recovery_hash = ?5, recovery_salt = ?6, recovery_iterations = ?7,
-        pin_failures = 0, pin_locked_until = NULL, updated_at = ?8
+        pin_failures = 0, pin_locked_until = NULL, recovery_failures = 0, recovery_locked_until = NULL, updated_at = ?8
       WHERE id = ?9 AND pin_hash IS ?10 AND pin_salt IS ?11
         AND pin_iterations IS ?12 AND pin_secret IS ?13
         AND recovery_hash IS ?14 AND recovery_salt IS ?15 AND recovery_iterations IS ?16
@@ -224,7 +226,7 @@ export async function removeDevicePin(
     const result = await db.prepare(`
       UPDATE profile SET pin_hash = NULL, pin_salt = NULL, pin_iterations = NULL, pin_secret = ?1,
         recovery_hash = NULL, recovery_salt = NULL, recovery_iterations = NULL,
-        pin_failures = 0, pin_locked_until = NULL, updated_at = ?2
+        pin_failures = 0, pin_locked_until = NULL, recovery_failures = 0, recovery_locked_until = NULL, updated_at = ?2
       WHERE id = ?3 AND pin_hash IS ?4 AND pin_salt IS ?5
         AND pin_iterations IS ?6 AND pin_secret IS ?7
         AND recovery_hash IS ?8 AND recovery_salt IS ?9 AND recovery_iterations IS ?10
@@ -388,18 +390,27 @@ export async function selectProfile(db: D1Database, profileId: number, now: numb
   return createSessionToken(profileId, record.pin_secret!, now);
 }
 
-function lockError(record: PinRecord, now: number): PinError | null {
-  if (!record.pin_locked_until || record.pin_locked_until <= now) return null;
-  const remaining = Math.ceil((record.pin_locked_until - now) / 1_000);
+// PIN unlock and recovery-code attempts back off independently, so wrong PINs can never
+// block the recovery code. After this many PIN failures an admin with a recovery code
+// can no longer unlock with the PIN at all, which caps brute force of the 4-digit PIN.
+export const PIN_HARD_LIMIT = 11;
+
+function lockError(record: PinRecord, now: number, kind: CredentialKind = "pin"): PinError | null {
+  const lockedUntil = kind === "pin" ? record.pin_locked_until : record.recovery_locked_until;
+  if (!lockedUntil || lockedUntil <= now) return null;
+  const remaining = Math.ceil((lockedUntil - now) / 1_000);
   return new PinError(429, "pin_locked", `Try again in ${remaining} seconds`, remaining);
 }
 
-async function updateFailures(db: D1Database, record: PinRecord, failures: number, lockedUntil: number | null): Promise<boolean> {
+async function updateFailures(db: D1Database, record: PinRecord, kind: CredentialKind, failures: number, lockedUntil: number | null): Promise<boolean> {
+  const [failureColumn, lockColumn] = kind === "pin" ? ["pin_failures", "pin_locked_until"] : ["recovery_failures", "recovery_locked_until"];
   const result = await db.prepare(`
-    UPDATE profile SET pin_failures = ?1, pin_locked_until = ?2
+    UPDATE profile SET ${failureColumn} = ?1, ${lockColumn} = ?2
     WHERE id = ?3 AND pin_hash = ?4 AND pin_secret = ?5
-      AND pin_failures = ?6 AND pin_locked_until IS ?7
-  `).bind(failures, lockedUntil, record.id, record.pin_hash, record.pin_secret, record.pin_failures, record.pin_locked_until).run();
+      AND ${failureColumn} = ?6 AND ${lockColumn} IS ?7
+  `).bind(failures, lockedUntil, record.id, record.pin_hash, record.pin_secret, ...(kind === "pin"
+    ? [record.pin_failures, record.pin_locked_until]
+    : [record.recovery_failures, record.recovery_locked_until])).run();
   return result.meta.changes === 1;
 }
 
@@ -433,7 +444,10 @@ async function authenticate<T>(
   for (;;) {
     if (mutationRecord && !sameCredentials(mutationRecord, record)) throw pinConflict();
     if (!record.pin_hash || !record.pin_secret) throw new PinError(400, "pin_not_set", "profile PIN is not set");
-    const locked = lockError(record, now);
+    if (kind === "pin" && record.is_admin && record.recovery_hash && record.pin_failures >= PIN_HARD_LIMIT) {
+      throw new PinError(403, "pin_disabled", "PIN unlock is disabled after too many failures; use the recovery code");
+    }
+    const locked = lockError(record, now, kind);
     if (locked) throw locked;
 
     const currentCredentials = credentialFingerprint(record, kind);
@@ -446,11 +460,11 @@ async function authenticate<T>(
       const result = await success(record);
       if (result !== null) return result;
     } else {
-      const failures = record.pin_failures + 1;
+      const failures = (kind === "pin" ? record.pin_failures : record.recovery_failures) + 1;
       const delay = failures < 5 ? 0 : Math.min(900_000, 60_000 * 2 ** Math.min(failures - 5, 4));
       const lockedUntil = delay ? now + delay : null;
-      if (await updateFailures(db, record, failures, lockedUntil)) {
-        if (lockedUntil) throw lockError({ ...record, pin_locked_until: lockedUntil }, now)!;
+      if (await updateFailures(db, record, kind, failures, lockedUntil)) {
+        if (lockedUntil) throw lockError({ ...record, pin_locked_until: lockedUntil, recovery_locked_until: lockedUntil }, now, kind)!;
         if (mutationRecord) throw new PinError(401, "invalid_current_pin", "current PIN is incorrect");
         throw new PinError(401, "invalid_pin", "PIN is incorrect");
       }
@@ -484,7 +498,7 @@ export async function unlockDevice(
       }
       return null;
     }
-    return await updateFailures(db, record, 0, null)
+    return await updateFailures(db, record, "pin", 0, null)
       ? { token: await createSessionToken(profileId, record.pin_secret!, now) }
       : null;
   }, derive);
@@ -505,15 +519,15 @@ export async function recoverAdminPin(
     const result = await db.prepare(`
       UPDATE profile SET pin_hash = ?1, pin_salt = ?2, pin_iterations = ?3,
         pin_secret = ?4, recovery_hash = NULL, recovery_salt = NULL, recovery_iterations = NULL,
-        pin_failures = 0, pin_locked_until = NULL, updated_at = ?5
+        pin_failures = 0, pin_locked_until = NULL, recovery_failures = 0, recovery_locked_until = NULL, updated_at = ?5
       WHERE id = ?6 AND is_admin = 1 AND pin_hash = ?7 AND pin_secret = ?8
         AND recovery_hash = ?9 AND recovery_salt = ?10 AND recovery_iterations = ?11
-        AND pin_failures = ?12 AND pin_locked_until IS ?13
+        AND recovery_failures = ?12 AND recovery_locked_until IS ?13
     `).bind(
       replacement.hash, replacement.salt, replacement.iterations, replacement.secret,
       now, record.id, record.pin_hash, record.pin_secret,
       record.recovery_hash, record.recovery_salt, record.recovery_iterations,
-      record.pin_failures, record.pin_locked_until,
+      record.recovery_failures, record.recovery_locked_until,
     ).run();
     return result.meta.changes === 1 ? createSessionToken(profileId, replacement.secret, now) : null;
   }, derive);

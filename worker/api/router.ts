@@ -485,9 +485,13 @@ async function handleApiRequest(request: Request, env: ApiEnv, now: number, nati
         const admin = await env.DB.prepare("SELECT id FROM profile WHERE is_admin = 1").first<{ id: number }>();
         return admin ? findPinRecord(env.DB, admin.id) : null;
       };
-      const record = await resolveSession(env.DB, credentials, now, env.REQUIRE_PIN === "true") ?? await readOnlyProfile(env.DB) ?? await adminRecord();
+      const session = await resolveSession(env.DB, credentials, now, env.REQUIRE_PIN === "true");
+      const record = session ?? await readOnlyProfile(env.DB) ?? await adminRecord();
       if (!record) return error(401, "profile_required", "Select a profile");
-      const locked = Boolean(record.pin_locked_until && record.pin_locked_until > now);
+      // Lock timing is shown only to callers who already proved they know this device (a session or device cookie);
+      // anonymous visitors learn it from a 429 when they try.
+      const known = session !== null || await verifyDeviceCookie(env.DB, credentials.cookie, now);
+      const locked = known && Boolean(record.pin_locked_until && record.pin_locked_until > now);
       return Response.json({ enabled: Boolean(record.pin_hash), locked, lockedUntil: locked ? record.pin_locked_until : null });
     }
     if (request.method === "POST" && (pathname === "/api/pin/unlock" || pathname === "/api/pin/recover") && env.PIN_LIMIT && env.DISABLE_PIN_LIMIT !== "true") {
