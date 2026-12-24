@@ -170,6 +170,7 @@ test("a child whose PIN was disabled asks the admin, who resets it in settings",
   await page.keyboard.type("1234");
   await expect(page.locator(".pin-recovery code")).toHaveText(/^[A-HJ-NP-Z2-9]{10}$/u);
   await page.getByRole("button", { name: "확인했습니다" }).click();
+  await expect(page.getByRole("group", { name: /PIN 키패드/u })).toBeFocused();
   await page.keyboard.type("1234");
   await expect(page.getByRole("heading", { name: "설정" })).toBeVisible();
 
@@ -190,6 +191,7 @@ test("a child whose PIN was disabled asks the admin, who resets it in settings",
   await page.getByRole("button", { name: "프로필 선택" }).click();
   await page.getByRole("button", { name: "나, PIN 필요" }).click();
   await digits("1234");
+  await expect(page).toHaveURL(/\/home$/u);
   await page.goto("/settings");
   await page.getByRole("button", { name: "아이 PIN 재설정" }).click();
   await digits("5678");
@@ -199,6 +201,8 @@ test("a child whose PIN was disabled asks the admin, who resets it in settings",
   await page.getByRole("button", { name: "프로필 전환" }).click();
   await page.getByRole("button", { name: "아이, PIN 필요" }).click();
   await digits("5678");
-  await expect.poll(async () => (await browserRequest(page, "/api/profile", "GET")).status).toBe(200);
   await expect(page.locator(".unlock-screen, .profile-picker")).toHaveCount(0);
+  const childProfile = await page.request.get("/api/profile", { headers: { "x-hanja-profile-id": String(childId) } });
+  expect(childProfile.status()).toBe(200);
+  expect(await childProfile.json()).toMatchObject({ id: childId });
 });
