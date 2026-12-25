@@ -223,6 +223,20 @@ describe("native session token", () => {
     expect(getSessionToken()).toBe("1.100.recover");
   });
 
+  it("keeps the device token from unlock and sends it as x-hanja-device on later requests", async () => {
+    vi.stubEnv("VITE_API_ORIGIN", origin);
+    const deviceToken = `1.${Date.now() + 86_400_000}.device`;
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(Response.json({ unlocked: true, sessionToken: "1.100.unlock", deviceToken }))
+      .mockResolvedValueOnce(Response.json({ enabled: true, locked: false, lockedUntil: null }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await apiClient.unlockPin(1, "1234");
+    expect(sent(fetchMock, 0).headers.get("x-hanja-device")).toBeNull();
+    await apiClient.pinState();
+    expect(sent(fetchMock, 1).headers.get("x-hanja-device")).toBe(deviceToken);
+  });
+
   it("replaces the token with a renewal only while the sent token is current", async () => {
     vi.stubEnv("VITE_API_ORIGIN", origin);
     setSessionToken("1.100.old");

@@ -1,6 +1,7 @@
 /* oxlint-disable anti-slop/no-unknown-parameters, anti-slop/no-runtime-typeof, anti-slop/require-safety-comment-for-type-assertion, anti-slop/no-unsafe-dictionary-type, anti-slop/no-conditional-empty-object-spread -- Existing transport/error boundary predates changed-file lint; this adds one typed endpoint. */
-import { PROFILE_EXPECTATION_HEADER, SESSION_TOKEN_HEADER, SESSION_TRANSPORT_HEADER, type CharacterDetailResponse, type ConversationCheckin, type ConversationProgressResponse, type ConversationSessionResponse, type ConversationStatsResponse, type CreateProfileRequest, type CreateSessionRequest, type CurriculumResponse, type DueReviewsResponse, type ManagedProfile, type OnboardingStateResponse, type PatchSettingsRequest, type PinStateResponse, type PlacementAnswer, type PlacementScoreResponse, type ProfileResponse, type ProfilesResponse, type RenameProfileRequest, type SettingsResponse, type StartSessionRequest, type StartSessionResponse, type StatsResponse, type SubmitConversationAttemptRequest, type SubmitConversationAttemptResponse, type SubmitConversationCheckinRequest, type SubmitReviewRequest, type SubmitReviewResponse, type UnitStudyResponse, type UnitTestAnswer, type UnitTestResult } from "../../shared/api";
+import { DEVICE_HEADER, PROFILE_EXPECTATION_HEADER, SESSION_TOKEN_HEADER, SESSION_TRANSPORT_HEADER, type CharacterDetailResponse, type ConversationCheckin, type ConversationProgressResponse, type ConversationSessionResponse, type ConversationStatsResponse, type CreateProfileRequest, type CreateSessionRequest, type CurriculumResponse, type DueReviewsResponse, type ManagedProfile, type OnboardingStateResponse, type PatchSettingsRequest, type PinStateResponse, type PlacementAnswer, type PlacementScoreResponse, type ProfileResponse, type ProfilesResponse, type RenameProfileRequest, type SettingsResponse, type StartSessionRequest, type StartSessionResponse, type StatsResponse, type SubmitConversationAttemptRequest, type SubmitConversationAttemptResponse, type SubmitConversationCheckinRequest, type SubmitReviewRequest, type SubmitReviewResponse, type UnitStudyResponse, type UnitTestAnswer, type UnitTestResult } from "../../shared/api";
 import { apiUrl } from "../platform/apiUrl";
+import { deviceHeader, rememberDeviceToken } from "../platform/deviceToken";
 import { discardSessionToken, getSessionToken, nativeShell, renewSessionToken, setSessionToken } from "../platform/sessionToken";
 import { TRACKS, type Track } from "../../shared/types";
 import type { ConversationChunk, ConversationScene, ConversationSceneTurn, ConversationUnit } from "../../shared/types";
@@ -84,6 +85,8 @@ function requestJson<T>(path: string, init?: RequestInit, notifyAuth = true, pro
   const native = nativeShell();
   const sentToken = native ? getSessionToken() : null;
   if (sentToken !== null) headers.set("authorization", `Bearer ${sentToken}`);
+  const device = native ? deviceHeader() : null;
+  if (device !== null) headers.set(DEVICE_HEADER, device);
   const callerSignal = init?.signal;
   const abort = () => controller.abort();
   if (callerSignal?.aborted) abort();
@@ -162,6 +165,7 @@ function credentialHeaders(): HeadersInit {
 // Sign-in responses carry `sessionToken` only for bearer transport; web keeps the cookie.
 function keepSessionToken<T extends object>(body: T): T {
   if (nativeShell() && "sessionToken" in body && typeof body.sessionToken === "string") setSessionToken(body.sessionToken);
+  if (nativeShell() && "deviceToken" in body && typeof body.deviceToken === "string") rememberDeviceToken(body.deviceToken);
   return body;
 }
 
@@ -271,6 +275,7 @@ export const apiClient = {
     window.dispatchEvent(new Event(PROFILE_UPDATED_EVENT));
     return profile;
   },
+  resetProfilePin: (profileId: number, pin: string) => requestJson<{ reset: true }>(`/api/profiles/${profileId}/pin`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ pin }) }),
   deleteProfile: (profileId: number) => requestJson<{ deleted: true }>(`/api/profiles/${profileId}`, { method: "DELETE" }),
   startDemo: async () => keepSessionToken(await requestJson<{ demo: true; sessionToken?: string }>("/api/demo/session", { method: "POST", headers: credentialHeaders(), body: "{}" }, true, false)),
   selectProfile: async (profileId: number) => keepSessionToken(await requestJson<{ selected: true; sessionToken?: string }>("/api/profiles/select", { method: "POST", headers: credentialHeaders(), body: JSON.stringify({ profileId }) }, true, false)),
@@ -280,7 +285,7 @@ export const apiClient = {
   },
   pinState: (signal?: AbortSignal) => requestJson<PinStateResponse>("/api/pin/state", { signal }, true, false),
   unlockPin: async (profileId: number, pin: string) => keepSessionToken(await requestJson<{ unlocked: true; recoveryCode?: string; sessionToken?: string }>("/api/pin/unlock", { method: "POST", headers: credentialHeaders(), body: JSON.stringify({ profileId, pin }) }, true, false)),
-  recoverPin: async (profileId: number, code: string, pin: string) => keepSessionToken(await requestJson<{ recovered: true; sessionToken?: string }>("/api/pin/recover", { method: "POST", headers: credentialHeaders(), body: JSON.stringify({ profileId, code, pin }) }, true, false)),
+  recoverPin: async (profileId: number, code: string, pin: string) => keepSessionToken(await requestJson<{ recovered: true; recoveryCode?: string; sessionToken?: string }>("/api/pin/recover", { method: "POST", headers: credentialHeaders(), body: JSON.stringify({ profileId, code, pin }) }, true, false)),
   setPin: (pin: string, currentPin?: string) => requestJson<{ enabled: true; recoveryCode?: string }>("/api/pin", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ pin, ...(currentPin ? { currentPin } : {}) }) }),
   removePin: (currentPin: string) => requestJson<{ enabled: false }>("/api/pin", { method: "DELETE", headers: { "content-type": "application/json" }, body: JSON.stringify({ currentPin }) }),
 };

@@ -55,6 +55,7 @@ export function App() {
   const [selectedProfile, setSelectedProfile] = useState<PublicProfile | null>(null);
   const [activeProfile, setActiveProfile] = useState<ActiveProfile | null>(null);
   const [lockedUntil, setLockedUntil] = useState<number | null>(null);
+  const [pinDisabled, setPinDisabled] = useState(false);
   const [onboardingRequired, setOnboardingRequired] = useState(false);
   // Visitors with no stored session see the landing page before the profile picker.
   const [landing, setLanding] = useState(false);
@@ -158,6 +159,7 @@ export function App() {
         setSelectedProfile(onlyProfile);
         const state = await apiClient.pinState(controller.signal);
         setLockedUntil(state.lockedUntil);
+        setPinDisabled(state.disabled ?? false);
         try {
           if (needsExplicitSelection(onlyProfile)) await apiClient.selectProfile(onlyProfile.id);
           await activateCurrentProfile("preserve", controller.signal);
@@ -252,6 +254,7 @@ export function App() {
   } else if (gate === "locked" && selectedProfile) {
     content = <UnlockScreen
       key={selectedProfile.id}
+      disabled={pinDisabled}
       lockedUntil={lockedUntil}
       onBack={profiles.length > 1 ? () => { setSelectedProfile(null); setGate("choosing"); } : undefined}
       onDemo={tryDemo}

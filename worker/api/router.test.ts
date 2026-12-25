@@ -480,7 +480,7 @@ describe("native app origins", () => {
       const response = await routeApiRequest(new Request("https://test/api/reviews/batch", { method: "OPTIONS", headers: { origin, "access-control-request-method": "POST" } }), fixture.env);
       expect(response.status).toBe(204);
       expect(response.headers.get("access-control-allow-origin")).toBe(origin);
-      expect(response.headers.get("access-control-allow-headers")).toBe("authorization, content-type, x-hanja-profile-id, x-hanja-session-transport");
+      expect(response.headers.get("access-control-allow-headers")).toBe("authorization, content-type, x-hanja-profile-id, x-hanja-session-transport, x-hanja-device");
       expect(response.headers.get("access-control-allow-credentials")).toBeNull();
     }
     for (const origin of ["https://evil.example", "http://localhost", "capacitor://evil", "null"]) {

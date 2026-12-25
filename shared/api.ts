@@ -12,6 +12,9 @@ export const PROFILE_EXPECTATION_HEADER = "x-hanja-profile-id";
 // responses carry the renewed token in SESSION_TOKEN_HEADER.
 export const SESSION_TRANSPORT_HEADER = "x-hanja-session-transport";
 export const SESSION_TOKEN_HEADER = "x-hanja-session";
+// Native clients store the `deviceToken` from unlock/recover responses and send it back here,
+// which is how they count as a trusted device (web uses the hanja_device cookie).
+export const DEVICE_HEADER = "x-hanja-device";
 // Store-installed apps outlive Worker deploys. Bump API_COMPAT_VERSION in the same
 // change as an API break that older clients cannot handle (removed or renamed routes,
 // fields, or meanings); additive fields and routes never bump it. Raise the Worker's
@@ -26,7 +29,7 @@ export function clientUpdateRequired(config: unknown, current = API_COMPAT_VERSI
 }
 
 export type ApiErrorBody = { error: { code: string; message: string } };
-export type PinStateResponse = { enabled: boolean; locked: boolean; lockedUntil: number | null };
+export type PinStateResponse = { enabled: boolean; locked: boolean; lockedUntil: number | null; disabled?: boolean };
 export type PublicProfile = { id: number; name: string; hasPin: boolean; isAdmin: boolean };
 export type ProfilesResponse = { profiles: PublicProfile[] };
 export type ManagedProfile = Pick<PublicProfile, "id" | "name" | "isAdmin">;
