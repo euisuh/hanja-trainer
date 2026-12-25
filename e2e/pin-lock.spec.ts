@@ -1,9 +1,9 @@
 import { execFileSync } from "node:child_process";
 import { expect, test, type Page } from "@playwright/test";
 
-async function browserRequest(page: Page, path: string, method: string, body?: { profileId: number; code: string; pin: string } | { name: string; pin: string }) {
-  return page.evaluate(async ({ requestPath, requestMethod, requestBody }) => {
-    const headers = new Headers({ "x-hanja-profile-id": "1" });
+async function browserRequest(page: Page, path: string, method: string, body?: { profileId: number; code: string; pin: string } | { name: string; pin: string }, profileId = 1) {
+  return page.evaluate(async ({ requestPath, requestMethod, requestBody, requestProfile }) => {
+    const headers = new Headers({ "x-hanja-profile-id": String(requestProfile) });
     const options: RequestInit = { method: requestMethod, headers };
     if (requestBody !== undefined) {
       headers.set("content-type", "application/json");
@@ -12,7 +12,7 @@ async function browserRequest(page: Page, path: string, method: string, body?: {
     const response = await fetch(requestPath, options);
     const body: unknown = await response.json();
     return { status: response.status, body };
-  }, { requestPath: path, requestMethod: method, requestBody: body });
+  }, { requestPath: path, requestMethod: method, requestBody: body, requestProfile: profileId });
 }
 
 const npx = process.platform === "win32" ? "npx.cmd" : "npx";
@@ -202,7 +202,7 @@ test("a child whose PIN was disabled asks the admin, who resets it in settings",
   await page.getByRole("button", { name: "아이, PIN 필요" }).click();
   await digits("5678");
   await expect(page.locator(".unlock-screen, .profile-picker")).toHaveCount(0);
-  await expect.poll(async () => (await page.request.get("/api/profile", { headers: { "x-hanja-profile-id": String(childId) } })).status()).toBe(200);
-  const childProfile = await page.request.get("/api/profile", { headers: { "x-hanja-profile-id": String(childId) } });
-  expect(await childProfile.json()).toMatchObject({ id: childId });
+  // page.request does not carry the browser's session cookie; fetch inside the page.
+  await expect.poll(async () => (await browserRequest(page, "/api/profile", "GET", undefined, childId)).status).toBe(200);
+  expect((await browserRequest(page, "/api/profile", "GET", undefined, childId)).body).toMatchObject({ id: childId });
 });
