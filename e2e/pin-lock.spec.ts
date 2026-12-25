@@ -202,7 +202,7 @@ test("a child whose PIN was disabled asks the admin, who resets it in settings",
   await page.getByRole("button", { name: "아이, PIN 필요" }).click();
   await digits("5678");
   await expect(page.locator(".unlock-screen, .profile-picker")).toHaveCount(0);
+  await expect.poll(async () => (await page.request.get("/api/profile", { headers: { "x-hanja-profile-id": String(childId) } })).status()).toBe(200);
   const childProfile = await page.request.get("/api/profile", { headers: { "x-hanja-profile-id": String(childId) } });
-  expect(childProfile.status()).toBe(200);
   expect(await childProfile.json()).toMatchObject({ id: childId });
 });
