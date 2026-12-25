@@ -76,7 +76,7 @@
     "typescript": "^6.0.3",
     "typescript-eslint": "^8.68.0",
     "unbzip2-stream": "^1.4.3",
-    "vite": "^8.3.6",
+    "vite": "^8.4.5",
     "vitest": "^4.1.11",
     "wrangler": "^4.158.0"
   },
