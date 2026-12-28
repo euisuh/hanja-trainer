@@ -6,7 +6,7 @@
 talks to the Worker specified by `VITE_API_ORIGIN`. Native sign-in needs a
 Worker that includes bearer tokens and Capacitor CORS.
 
-Requirements: Node 22+, Xcode for iOS, Android Studio with JDK 21 for Android.
+Requirements: Node 24+, Xcode for iOS, Android Studio with JDK 21 for Android.
 
 ```sh
 export VITE_API_ORIGIN=https://hanja.uiseoya.com

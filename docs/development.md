@@ -4,7 +4,7 @@
 
 ## Local setup
 
-Use Node 22 (the CI version) and npm. Run commands from the repository root.
+Use Node 24 (the CI version) and npm. Run commands from the repository root.
 
 ```sh
 npm ci

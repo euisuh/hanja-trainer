@@ -2,7 +2,9 @@
   "name": "hanja-trainer",
   "version": "0.2.0",
   "private": true,
-  "engines": { "node": ">=22" },
+  "engines": {
+    "node": ">=24"
+  },
   "homepage": "https://hanja.uiseoya.com",
   "type": "module",
   "scripts": {
@@ -51,11 +53,11 @@
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "react-router-dom": "^7.18.8",
-    "ts-fsrs": "^5.4.1"
+    "ts-fsrs": "^6.0.1"
   },
   "devDependencies": {
     "@capacitor/android": "8.5.2",
-    "@capacitor/cli": "8.5.2",
+    "@capacitor/cli": "^8.7.2",
     "@capacitor/ios": "8.5.2",
     "@eslint/js": "^10.0.1",
     "@oxlint/plugins": "1.99.0",
@@ -77,7 +79,7 @@
     "typescript-eslint": "^8.77.0",
     "unbzip2-stream": "^1.4.3",
     "vite": "^8.4.6",
-    "vitest": "^4.1.11",
+    "vitest": "^5.1.2",
     "wrangler": "^4.177.0"
   },
   "overrides": {
