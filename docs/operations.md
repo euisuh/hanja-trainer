@@ -166,3 +166,18 @@ share an account, never see each other, and never see real profiles.
   do not count toward the five-profile limit. Settings shows guests a notice
   that progress stays on this browser for 7 days, with a link to sign in, which
   ends the guest session.
+
+## Backups
+
+Before remote migrations or operator credential resets, export D1 outside the
+repository. **Remote read, local write:**
+
+```sh
+npx wrangler d1 export DB --remote --config wrangler.production.jsonc --output=../hanja-backup.sql
+```
+
+The export contains learner data and credential hashes/secrets; keep it private.
+Validate recovery in a separate local database before relying on the export.
+The repository has no automated backup or restore script. R2 audio is separate
+from D1; keep the checked-in inputs and generation credentials available to
+regenerate it. See [data sources](../data/SOURCES.md) for dataset provenance.
