@@ -40,11 +40,16 @@ const ratings: Record<Grade, FsrsGrade> = {
   easy: Rating.Easy,
 };
 
-function fromCard(card: Card, correctCount: number, totalCount: number): ReviewState {
+function fromCard(
+  card: Card,
+  elapsedDays: number,
+  correctCount: number,
+  totalCount: number,
+): ReviewState {
   return {
     stability: card.stability,
     difficulty: card.difficulty,
-    elapsedDays: card.elapsed_days,
+    elapsedDays,
     scheduledDays: card.scheduled_days,
     learningSteps: card.learning_steps,
     reps: card.reps,
@@ -61,7 +66,6 @@ function toCard(state: ReviewState): CardInput {
   return {
     stability: state.stability,
     difficulty: state.difficulty,
-    elapsed_days: state.elapsedDays,
     scheduled_days: state.scheduledDays,
     learning_steps: state.learningSteps,
     reps: state.reps,
@@ -73,7 +77,7 @@ function toCard(state: ReviewState): CardInput {
 }
 
 export function initialState(now: Date): ReviewState {
-  return fromCard(createEmptyCard(now), 0, 0);
+  return fromCard(createEmptyCard(now), 0, 0, 0);
 }
 
 export function schedule(
@@ -82,9 +86,15 @@ export function schedule(
   now: Date,
 ): { next: ReviewState; log: ReviewLogEntry } {
   const result = fsrs().next(toCard(state), now, ratings[grade]);
+  // ts-fsrs 6 dropped Card.elapsed_days; keep storing what v5 computed (UTC calendar days).
+  const elapsedDays =
+    state.state !== State.New && state.lastReview
+      ? Math.floor(now.getTime() / DAY_MS) - Math.floor(state.lastReview.getTime() / DAY_MS)
+      : 0;
   return {
     next: fromCard(
       result.card,
+      elapsedDays,
       state.correctCount + Number(grade !== "again"),
       state.totalCount + 1,
     ),
