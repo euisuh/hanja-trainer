@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
 import { matchPath, Navigate, useLocation, useNavigate } from "react-router-dom";
 import { cssVariables } from "./design/tokens";
-import { Landing } from "./features/landing/Landing";
+import { Landing, trackIntros } from "./features/landing/Landing";
 import { startDemo } from "./features/landing/startDemo";
 import { GuestNotice } from "./features/demo/GuestNotice";
 import { ProfileProvider, type ActiveProfile } from "./features/profile/ProfileContext";
@@ -47,6 +47,7 @@ function afterProfileUnmount(): Promise<void> {
 export function App() {
   const { pathname } = useLocation();
   const navigate = useNavigate();
+  const trackIntro = trackIntros.find((entry) => entry.path === pathname);
   const navigateRef = useRef(navigate);
   const [gate, setGate] = useState<Gate>("checking");
   const [retryKey, setRetryKey] = useState(0);
@@ -54,6 +55,7 @@ export function App() {
   const [selectedProfile, setSelectedProfile] = useState<PublicProfile | null>(null);
   const [activeProfile, setActiveProfile] = useState<ActiveProfile | null>(null);
   const [lockedUntil, setLockedUntil] = useState<number | null>(null);
+  const [pinDisabled, setPinDisabled] = useState(false);
   const [onboardingRequired, setOnboardingRequired] = useState(false);
   // Visitors with no stored session see the landing page before the profile picker.
   const [landing, setLanding] = useState(false);
@@ -157,6 +159,7 @@ export function App() {
         setSelectedProfile(onlyProfile);
         const state = await apiClient.pinState(controller.signal);
         setLockedUntil(state.lockedUntil);
+        setPinDisabled(state.disabled ?? false);
         try {
           if (needsExplicitSelection(onlyProfile)) await apiClient.selectProfile(onlyProfile.id);
           await activateCurrentProfile("preserve", controller.signal);
@@ -244,23 +247,26 @@ export function App() {
       <p role="alert">연결 상태를 확인하지 못했습니다.</p>
       <button onClick={() => { setGate("checking"); setRetryKey((value) => value + 1); }} type="button">다시 시도</button>
     </main>;
+  } else if ((gate === "choosing" || gate === "locked") && landing && (pathname === "/" || trackIntro)) {
+    content = <Landing intro={trackIntro} key={pathname} onDemo={tryDemo} onSignIn={() => setLanding(false)} />;
   } else if (gate === "choosing") {
-    content = landing && pathname === "/" ? <Landing onDemo={tryDemo} onSignIn={() => setLanding(false)} /> : <ProfilePicker onDemo={tryDemo} onSelect={selectProfile} profiles={profiles} />;
-  } else if (gate === "locked" && selectedProfile && landing && pathname === "/") {
-    content = <Landing onDemo={tryDemo} onSignIn={() => setLanding(false)} />;
+    content = <ProfilePicker onDemo={tryDemo} onSelect={selectProfile} profiles={profiles} />;
   } else if (gate === "locked" && selectedProfile) {
     content = <UnlockScreen
       key={selectedProfile.id}
+      disabled={pinDisabled}
       lockedUntil={lockedUntil}
       onBack={profiles.length > 1 ? () => { setSelectedProfile(null); setGate("choosing"); } : undefined}
       onDemo={tryDemo}
       onUnlock={() => { resumeProfileRequests(); return activateCurrentProfile(profiles.length > 1 ? "select" : "preserve"); }}
       profile={selectedProfile}
     />;
+  } else if (activeProfile && trackIntro) {
+    content = <Navigate replace to="/home" />;
   } else if (activeProfile) {
     content = onboardingRequired && !navlessScreens.has(screen) ? <Navigate replace to="/onboarding" /> : (
       <ProfileProvider key={activeProfile.id} profile={activeProfile}>
-        {headerScreens.has(screen) && <AppHeader onSwitch={() => void switchProfile()} />}
+        {headerScreens.has(screen) && <AppHeader onSwitch={activeProfile.isGuest ? (screen === "settings" ? undefined : () => void navigate("/settings")) : () => void switchProfile()} />}
         {activeProfile.isGuest && screen === "settings" && <GuestNotice onSignIn={() => void switchProfile()} />}
         <ReviewSyncStatus />
         <SessionSummaryStatus />

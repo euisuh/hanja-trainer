@@ -26,7 +26,7 @@ type PlacementRow = { level_ord: number };
 function rowReading(row: CurriculumRow, track: Track): string {
   const reading = track === "kr" ? row.kr_reading : track === "jp" ? row.jp_on : row.cn_pinyin;
   if (!reading) throw new Error(`Curriculum ${row.key} is missing its ${track} reading`);
-  return reading;
+  return reading === "-" ? "" : reading;
 }
 
 function trackMeaning(character: CharacterEntry, entry: TrackEntry): string {
@@ -36,7 +36,7 @@ function trackMeaning(character: CharacterEntry, entry: TrackEntry): string {
 }
 
 export async function getCurriculumContent(db: D1Database, profileId: number, track: Track): Promise<CurriculumResponse> {
-  const [result, placementResult] = await db.batch([db.prepare(`
+  const [result, placementResult] = await Promise.all([db.prepare(`
     SELECT cu.id AS unit_id, cu.level, cu.ord AS unit_ord, cu.title, cu.subtitle,
       cum.ord AS member_ord, c.key, ct.glyph, ct.kr_reading, ct.jp_on, ct.cn_pinyin,
       rs.stability, cu.level_ord, ucc.character_id AS completion_character_id
@@ -48,11 +48,11 @@ export async function getCurriculumContent(db: D1Database, profileId: number, tr
     LEFT JOIN curriculum_unit_completion_members ucc ON ucc.profile_id = ?2 AND ucc.unit_id = cu.id AND ucc.character_id = c.id
     WHERE cu.track = ?1
     ORDER BY cu.level_ord, cu.ord, cum.ord
-  `).bind(track, profileId), db.prepare("SELECT level_ord FROM placement_results WHERE profile_id = ?1 AND track = ?2 ORDER BY taken_at DESC, id DESC LIMIT 1").bind(profileId, track)]);
+  `).bind(track, profileId).all<CurriculumRow>(), db.prepare("SELECT level_ord FROM placement_results WHERE profile_id = ?1 AND track = ?2 ORDER BY taken_at DESC, id DESC LIMIT 1").bind(profileId, track).first<PlacementRow>()]);
   const units = new Map<number, CurriculumResponse["units"][number]>();
   const unitLevels = new Map<number, number>();
   const completedMembers = new Map<number, number>();
-  for (const row of result.results as unknown as CurriculumRow[]) {
+  for (const row of result.results) {
     let unit = units.get(row.unit_id);
     if (!unit) {
       unit = { id: row.unit_id, level: row.level, levelOrd: row.level_ord, ord: row.unit_ord, title: row.title, subtitle: row.subtitle, progress: { known: 0, total: 0 }, nodes: [], current: false };
@@ -71,7 +71,7 @@ export async function getCurriculumContent(db: D1Database, profileId: number, tr
       for (const node of unit.nodes) node.state = "done";
     }
   }
-  const placementLevel = Number((placementResult.results[0] as unknown as PlacementRow | undefined)?.level_ord ?? 1);
+  const placementLevel = Number(placementResult?.level_ord ?? 1);
   const matchedIndex = ordered.findIndex((unit) => (unitLevels.get(unit.id) ?? 1) >= placementLevel);
   const startIndex = matchedIndex < 0 ? Math.max(0, ordered.length - 1) : matchedIndex;
   const active = ordered.slice(startIndex).find((unit) => unit.nodes.some((node) => node.state !== "done")) ?? ordered.at(-1);
@@ -112,7 +112,7 @@ export async function getCharacterContent(db: D1Database, profileId: number, key
       } : null,
     };
     if (entry.track === "kr") return { ...base, track: "kr", reading: entry.reading, level_badges: [`한자 ${entry.level}`] };
-    if (entry.track === "jp") return { ...base, track: "jp", reading: `音 ${entry.on}`, subreading: `訓 ${entry.kun}`, level_badges: [entry.jlpt, ...(entry.kanken === "未指定" ? [] : [`漢検 ${entry.kanken}`])] };
+    if (entry.track === "jp") return { ...base, track: "jp", reading: entry.on ? `音 ${entry.on}` : "", subreading: entry.kun ? `訓 ${entry.kun}` : undefined, level_badges: [entry.jlpt, ...(entry.kanken === "未指定" ? [] : [`漢検 ${entry.kanken}`])] };
     return { ...base, track: "cn", reading: entry.pinyin, level_badges: [entry.hsk, entry.tier] };
   });
   return { key: character.key, variants: character.variants, meaning_en: character.meaningEn, meaning_ko: character.meaningKo, tracks };
@@ -131,7 +131,7 @@ function sentences(character: CharacterEntry, track: Track): ApiSentence[] {
 function studyTrack(character: CharacterEntry, entry: TrackEntry): UnitStudyTrackDetail {
   const base = { track: entry.track, glyph: entry.glyph, meaning: trackMeaning(character, entry), sentences: sentences(character, entry.track) };
   if (entry.track === "kr") return { ...base, track: "kr", reading: entry.reading, level_badges: [`한자 ${entry.level}`] };
-  if (entry.track === "jp") return { ...base, track: "jp", reading: entry.on, subreading: entry.kun, level_badges: [entry.jlpt, ...(entry.kanken === "未指定" ? [] : [`漢検 ${entry.kanken}`])] };
+  if (entry.track === "jp") return { ...base, track: "jp", reading: entry.on ?? "", subreading: entry.kun ?? undefined, level_badges: [entry.jlpt, ...(entry.kanken === "未指定" ? [] : [`漢検 ${entry.kanken}`])] };
   return { ...base, track: "cn", reading: entry.pinyin, level_badges: [entry.hsk, entry.tier] };
 }
 

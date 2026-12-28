@@ -1,7 +1,7 @@
 import type { SessionCard, StartSessionRequest, StartSessionResponse } from "../../shared/api";
 import type { CharacterEntry, TrackEntry } from "../../shared/types";
 import { buildQueue, buildUnitTestQueue, meaningFor, readingFor, reviewKey } from "../../shared/buildQueue";
-import { listByTrackLevel, listByUnit, listForTracks, listFreshForTracks, listPlacementMembersForTracks } from "../db/characters";
+import { listByTrackLevel, listByUnit, listForTracks, listFreshForTracks, listPlacementMembersForTracks, listSessionCharacters } from "../db/characters";
 import { listStatesForTracks } from "../db/reviews";
 import { listWordsForTracks } from "../db/words";
 import { issueUnitTestAttempt, requireUnitTestTarget } from "./unitTest";
@@ -71,11 +71,14 @@ function shuffleOptions(card: SessionCard, random: () => number): SessionCard {
 }
 
 function comparison(character: CharacterEntry): SessionCard["compare"] {
-  return Object.fromEntries(character.tracks.map((entry) => [entry.track, {
+  const entries: SessionCard["compare"] = {};
+  for (const entry of character.tracks) entries[entry.track] = {
     glyph: entry.glyph,
     reading: readingFor(entry).label,
     levelBadge: levelBadge(entry),
-  }])) as SessionCard["compare"];
+    kun: entry.track === "jp" ? entry.kun ?? undefined : undefined,
+  };
+  return entries;
 }
 
 function toCard(item: ReturnType<typeof buildQueue>[number]): SessionCard {
@@ -109,7 +112,7 @@ function toCard(item: ReturnType<typeof buildQueue>[number]): SessionCard {
     meaningKo: item.character.meaningKo,
     meaning: meaningFor(item.character, item.track).label,
     reading: readingFor(entry).label,
-    ...(entry.track === "jp" ? { kun: entry.kun } : {}),
+    kun: entry.track === "jp" ? entry.kun ?? undefined : undefined,
     track: item.track,
     glyph: entry.glyph,
     levelBadge: levelBadge(entry),
@@ -122,6 +125,16 @@ function toCard(item: ReturnType<typeof buildQueue>[number]): SessionCard {
   return { ...base, kind: item.kind, options: item.options, answerIndex: item.answerIndex };
 }
 
+async function sessionCards(db: D1Database, queue: ReturnType<typeof buildQueue>): Promise<SessionCard[]> {
+  const ids = new Set<number>();
+  for (const item of queue) if (item.kind !== "word") ids.add(item.character.id);
+  const selected = new Map((await listSessionCharacters(db, [...ids])).map((character) => [character.id, character]));
+  return queue.map((item) => {
+    const character = selected.get(item.character.id);
+    return toCard(character ? { ...item, character: { ...item.character, tracks: character.tracks, sentences: character.sentences } } : item);
+  });
+}
+
 export async function startSession(db: D1Database, profileId: number, input: StartSessionRequest & { limit: number }, sessionId: string = crypto.randomUUID(), now = Date.now()): Promise<StartSessionResponse> {
   if (input.testOut === true) {
     const track = input.tracks[0];
@@ -129,20 +142,18 @@ export async function startSession(db: D1Database, profileId: number, input: Sta
     const [targets, characters] = await Promise.all([listByUnit(db, input.unitId!), listForTracks(db, [track])]);
     const random = seededRandom(hashSeed(sessionId));
     const queue = buildUnitTestQueue({ targets, characters, track, random });
-    const cards = queue.map(toCard);
+    const cards = await sessionCards(db, queue);
     if (queue.length === targets.length * 2 && queue.length > 0) {
       await issueUnitTestAttempt(db, profileId, sessionId, input.unitId!, cards.map((card) => ({ characterKey: card.characterKey, answerIndex: card.answerIndex })), now);
     }
     return {
       sessionId,
       cards,
-      ...(queue.length === targets.length * 2 && queue.length > 0 ? {} : {
-        shortage: {
-          code: "insufficient_content" as const,
-          tracks: [track],
-          message: `Not enough distinct ${track} readings to build a complete unit test`,
-        },
-      }),
+      shortage: queue.length === targets.length * 2 && queue.length > 0 ? undefined : {
+        code: "insufficient_content" as const,
+        tracks: [track],
+        message: `Not enough distinct ${track} readings to build a complete unit test`,
+      },
     };
   }
   const [characters, states, candidateKeys, words] = await Promise.all([
@@ -163,13 +174,11 @@ export async function startSession(db: D1Database, profileId: number, input: Sta
   const queue = buildQueue({ characters, enabledTracks: input.tracks, length: input.limit, mode: input.mode, reviewStates: stateMap, freshKeys: input.mode === "lesson" ? candidates : undefined, levelReviewKeys: input.mode === "level-review" ? candidates : undefined, placementKeys: input.mode === "placement" ? candidates : undefined, random, words });
   return {
     sessionId,
-    cards: queue.map(toCard).map((card) => shuffleOptions(card, random)),
-    ...(queue.length === 0 && input.mode !== "review" ? {
-      shortage: {
-        code: "insufficient_content" as const,
-        tracks: input.tracks,
-        message: `Not enough distinct ${input.tracks.join(", ")} readings to build four-option cards`,
-      },
-    } : {}),
+    cards: (await sessionCards(db, queue)).map((card) => shuffleOptions(card, random)),
+    shortage: queue.length === 0 && input.mode !== "review" ? {
+      code: "insufficient_content" as const,
+      tracks: input.tracks,
+      message: `Not enough distinct ${input.tracks.join(", ")} readings to build four-option cards`,
+    } : undefined,
   };
 }

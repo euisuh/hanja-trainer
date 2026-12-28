@@ -90,3 +90,7 @@ is `未指定` when the source cannot identify one exact Kanken level.
 | CN level | HSK 1 | HSK 2 | HSK 3 | HSK 4 | HSK 5 | HSK 6 | HSK 7-9 |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | `levelOrd` | 1 | 2 | 3 | 4 | 5 | 6 | 7 |
+
+## Files that share a character key
+
+A key may appear in several `data/characters/*.json` files (one per curriculum level). `variants` and `tracks` merge across files, but `meaningEn`, `meaningKo` and `strokeCount` do not: the file that sorts last wins, in both the D1 seed and `cjk-v1.json`. A correction to those fields must therefore edit the last file containing the key. `fieldSources` in the exported dataset names that file for each key. Many keys currently carry differing values in earlier files; those values are ignored.

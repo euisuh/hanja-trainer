@@ -1239,7 +1239,7 @@
           "track": "jp",
           "glyph": "電",
           "on": "デン",
-          "kun": "なし",
+          "kun": null,
           "kanken": "9級",
           "jlpt": "N5",
           "levelOrd": 1
@@ -1261,7 +1261,7 @@
           "track": "jp",
           "glyph": "校",
           "on": "コウ・キョウ",
-          "kun": "なし",
+          "kun": null,
           "kanken": "10級",
           "jlpt": "N5",
           "levelOrd": 1

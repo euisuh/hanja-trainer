@@ -1,7 +1,6 @@
-import type { ComponentType } from "react";
+import { lazy, Suspense, type ComponentType } from "react";
 import { Navigate, useRoutes } from "react-router-dom";
 import { AboutScreen } from "./screens/AboutScreen";
-import { DetailScreen } from "./screens/DetailScreen";
 import { HomeScreen } from "./screens/HomeScreen";
 import { LessonScreen } from "./screens/LessonScreen";
 import { OnboardingScreen } from "./screens/OnboardingScreen";
@@ -17,6 +16,12 @@ import { TalkScreen } from "./screens/TalkScreen";
 import { TalkDiaryScreen } from "./screens/TalkDiaryScreen";
 import { TalkContentsScreen } from "./screens/TalkContentsScreen";
 import { TalkHomeScreen } from "./screens/TalkHomeScreen";
+
+const DetailScreen = lazy(() => import("./screens/DetailScreen").then(({ DetailScreen }) => ({ default: DetailScreen })));
+
+function DetailRoute() {
+  return <Suspense fallback={<p>글자 정보를 불러오는 중…</p>}><DetailScreen /></Suspense>;
+}
 
 export type Screen =
   | "onboarding"
@@ -53,7 +58,7 @@ export const routes: readonly ScreenRoute[] = [
   { screen: "review", path: "/review", Component: ReviewScreen },
   { screen: "review-session", path: "/review/session", Component: ReviewScreen },
   { screen: "session-complete", path: "/session-complete", Component: SessionCompleteScreen },
-  { screen: "detail", path: "/detail/:key", Component: DetailScreen },
+  { screen: "detail", path: "/detail/:key", Component: DetailRoute },
   { screen: "study", path: "/study/:unitId", Component: UnitStudyScreen },
   { screen: "speaking", path: "/speaking/:unitId", Component: SpeakingScreen },
   { screen: "talk-home", path: "/talk", Component: TalkHomeScreen },

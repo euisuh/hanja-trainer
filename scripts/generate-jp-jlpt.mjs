@@ -65,8 +65,8 @@ const entries = Object.entries(kanjiData).flatMap(([glyph, source]) => {
   if (!source.meanings?.length || !canonicalSource || !Number.isInteger(canonicalSource.strokes) || !reading) {
     throw new Error(`missing sourced fields for ${glyph}/${key}`);
   }
-  const on = source.readings_on.length === 0 ? "なし" : source.readings_on.map((value) => toKatakana(value).replaceAll(".", "-")).join("・");
-  const kun = source.readings_kun.length === 0 ? "なし" : source.readings_kun.map((value) => value.replaceAll(".", "-")).join("・");
+  const on = source.readings_on.length === 0 ? null : source.readings_on.map((value) => toKatakana(value).replaceAll(".", "-")).join("・");
+  const kun = source.readings_kun.length === 0 ? null : source.readings_kun.map((value) => value.replaceAll(".", "-")).join("・");
   const level = `N${source.jlpt_new}`;
   return [{
     key,

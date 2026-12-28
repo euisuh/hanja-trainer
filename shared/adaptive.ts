@@ -79,7 +79,7 @@ export function scorePlacementAnswers(answers: PlacementAnswer[], bounds: Placem
 
 function boundsFor(characters: CharacterEntry[], track: Track) {
   const levels = characters.flatMap((character) => character.tracks
-    .filter((entry) => entry.track === track)
+    .filter((entry) => entry.track === track && (entry.track !== "jp" || entry.on !== null))
     .map((entry) => entry.levelOrd));
   return { min: Math.min(...levels), max: Math.max(...levels) };
 }
@@ -122,7 +122,7 @@ export function nextPlacementItem(state: PlacementState, characters: CharacterEn
   const track = activeTracks[state.total % activeTracks.length];
   const estimate = state.estimates[track];
   const candidates = characters.flatMap((character) => character.tracks
-    .filter((entry) => entry.track === track)
+    .filter((entry) => entry.track === track && (entry.track !== "jp" || entry.on !== null))
     .map((entry) => ({ character, track, levelOrd: entry.levelOrd })));
   const unused = candidates.filter((candidate) => !estimate.askedCharacterIds.includes(candidate.character.id));
   return (unused.length > 0 ? unused : candidates)

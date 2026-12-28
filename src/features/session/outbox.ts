@@ -1,3 +1,4 @@
+/* oxlint-disable anti-slop/no-unknown-parameters, anti-slop/no-runtime-typeof, anti-slop/no-unsafe-dictionary-type, anti-slop/require-safety-comment-for-type-assertion -- This module validates persisted browser data and handles errors thrown by the transport. */
 import { useEffect, useState } from "react";
 import { ApiClientError, PIN_REQUIRED_EVENT, isAuthenticationError, isPermanentApiError, retryDelayMs } from "../../lib/apiClient";
 import { onAppResume } from "../../platform/lifecycle";
@@ -6,7 +7,7 @@ import { decodeEntryKey, removeEntries, removeEntry, storeEntry, storeEntryIfAbs
 type Pending<Input, Result> = { profileId: number; input: Input; onSynced?: (result: Result) => void };
 type Entry<Input, Result> = [string, Pending<Input, Result>];
 export type RejectedEntry = { profileId: number | null; raw: unknown; errorCode: string };
-export type OutboxStatus = { pendingCount: number; rejectedCount: number; failed: boolean; pendingFailed: boolean; errorCode: string | null };
+export type OutboxStatus = { pendingCount: number; rejectedCount: number; failed: boolean; pendingFailed: boolean; storageFailed: boolean; errorCode: string | null };
 
 type OutboxConfig<Input, Result> = {
   storageKey: string;
@@ -17,6 +18,7 @@ type OutboxConfig<Input, Result> = {
   // Resolves with one result per input, or throws ApiClientError (invalid_response for a malformed body).
   send: (profileId: number, inputs: Input[]) => Promise<Result[]>;
   maxPending?: number;
+  timestampOf?: (input: Input) => number;
   sessionOf?: (input: Input) => string;
   // Reviews keep the profile marked failed after a permanent rejection; summaries report
   // rejections only through the rejected list so `pendingFailed` stays about pending work.
@@ -54,8 +56,10 @@ export function createOutbox<Input, Result>(config: OutboxConfig<Input, Result>)
   const entryPrefix = `${storageKey}:entry:`;
   const rejectedPrefix = `${storageKey}:rejected:`;
   const pending = new Map<string, Pending<Input, Result>>();
-  const rejected: RejectedEntry[] = [];
-  const suppressedPending = new Set<string>();
+  const rejected = new Map<string, RejectedEntry>();
+  const unpersisted = new Set<string>();
+  const suppressedPending = new Map<string, number>();
+  const awaitingRemoval = new Set<string>();
   const inFlightKeys = new Set<string>();
   const peerAcknowledgedKeys = new Set<string>();
   const listeners = new Set<() => void>();
@@ -67,11 +71,16 @@ export function createOutbox<Input, Result>(config: OutboxConfig<Input, Result>)
   const lastErrors = new Map<number, string>();
   let activeProfileId: number | null = null;
 
-  const visibleRejected = (profileId: number) => rejected.filter((item) => item.profileId === null || item.profileId === profileId);
+  const visibleRejected = (profileId: number) => [...rejected.values()].filter((item) => item.profileId === profileId);
   const persistPending = (key: string, item: Pending<Input, Result>) => storeEntry(entryPrefix, encodeURIComponent(key), { profileId: item.profileId, input: item.input });
 
+  function removePendingEntry(key: string) {
+    if (removeEntry(entryPrefix, encodeURIComponent(key))) awaitingRemoval.delete(key);
+    else awaitingRemoval.add(key);
+  }
+
   function addRejected(item: RejectedEntry, persist = false, key?: string): boolean {
-    if (!rejected.some((existing) => JSON.stringify(existing) === JSON.stringify(item))) rejected.push(item);
+    rejected.set(JSON.stringify(item), item);
     return !persist || storeEntry(rejectedPrefix, key ?? crypto.randomUUID(), item);
   }
 
@@ -80,12 +89,13 @@ export function createOutbox<Input, Result>(config: OutboxConfig<Input, Result>)
     return addRejected({ profileId: validProfileId(row?.profileId) ? row.profileId : null, raw, errorCode: config.invalidStoredCode }, true, key);
   }
 
-  function restorePending(raw: unknown, persist = false, key?: string): boolean {
+  function restorePending(raw: unknown, persist = false, key?: string, storedKey?: string): boolean {
     const row = objectRow(raw);
     const profileId = row?.profileId;
     const input = config.parse(row?.input);
-    if (validProfileId(profileId) && input) {
-      const pendingKey = config.keyOf(profileId, input);
+    const pendingKey = validProfileId(profileId) && input ? config.keyOf(profileId, input) : null;
+    if (validProfileId(profileId) && input && pendingKey !== null && !/[\uD800-\uDFFF]/u.test(pendingKey)) {
+      if (storedKey !== undefined && encodeURIComponent(pendingKey) !== storedKey) return false;
       if (!pending.has(pendingKey)) pending.set(pendingKey, { profileId, input });
       return !persist || storeEntryIfAbsent(entryPrefix, encodeURIComponent(pendingKey), { profileId, input });
     }
@@ -102,9 +112,11 @@ export function createOutbox<Input, Result>(config: OutboxConfig<Input, Result>)
   }
 
   function refreshPending() {
+    for (const key of awaitingRemoval) removePendingEntry(key);
     for (const [key, raw] of storedEntries(entryPrefix)) {
-      if (suppressedPending.has(decodeEntryKey(key))) continue;
-      if (!restorePending(raw) && quarantineStored(raw, `corrupt-${key}`)) removeEntry(entryPrefix, key);
+      const decodedKey = decodeEntryKey(key);
+      if (awaitingRemoval.has(decodedKey) || suppressedPending.has(decodedKey)) continue;
+      if (!restorePending(raw, false, undefined, key) && quarantineStored(raw, `corrupt-${key}`)) removeEntry(entryPrefix, key);
     }
   }
 
@@ -170,7 +182,10 @@ export function createOutbox<Input, Result>(config: OutboxConfig<Input, Result>)
 
   function entriesFor(profileId: number): Entry<Input, Result>[] {
     refreshPending();
-    return [...pending.entries()].filter(([, item]) => item.profileId === profileId).slice(0, config.batchSize);
+    const entries = [...pending.entries()].filter(([, item]) => item.profileId === profileId);
+    const timestampOf = config.timestampOf;
+    if (timestampOf) entries.sort(([, left], [, right]) => timestampOf(left.input) - timestampOf(right.input));
+    return entries.slice(0, config.batchSize);
   }
 
   function clearFailure(profileId: number) {
@@ -189,8 +204,9 @@ export function createOutbox<Input, Result>(config: OutboxConfig<Input, Result>)
       entries.forEach(([key, item], index) => {
         if (pending.get(key) !== item) return;
         pending.delete(key);
+        unpersisted.delete(key);
         suppressedPending.delete(key);
-        removeEntry(entryPrefix, encodeURIComponent(key));
+        removePendingEntry(key);
         try { item.onSynced?.(results[index]); } catch { /* A view callback cannot invalidate a server acknowledgement. */ }
       });
       clearFailure(profileId);
@@ -198,7 +214,7 @@ export function createOutbox<Input, Result>(config: OutboxConfig<Input, Result>)
     } finally {
       entries.forEach(([key]) => {
         inFlightKeys.delete(key);
-        if (peerAcknowledgedKeys.delete(key)) pending.delete(key);
+        if (peerAcknowledgedKeys.delete(key) && !unpersisted.has(key)) pending.delete(key);
       });
     }
   }
@@ -206,8 +222,12 @@ export function createOutbox<Input, Result>(config: OutboxConfig<Input, Result>)
   function rejectEntry([key, item]: Entry<Input, Result>, error: ApiClientError) {
     if (pending.get(key) === item) {
       pending.delete(key);
-      if (addRejected({ profileId: item.profileId, raw: { profileId: item.profileId, input: item.input }, errorCode: error.code }, true)) removeEntry(entryPrefix, encodeURIComponent(key));
-      else suppressedPending.add(key);
+      unpersisted.delete(key);
+      if (addRejected({ profileId: item.profileId, raw: { profileId: item.profileId, input: item.input }, errorCode: error.code }, true)) {
+        removePendingEntry(key);
+      } else {
+        suppressedPending.set(key, item.profileId);
+      }
       if (config.rejectionMarksFailure) {
         failedProfiles.add(item.profileId);
         lastErrors.set(item.profileId, error.code);
@@ -244,7 +264,7 @@ export function createOutbox<Input, Result>(config: OutboxConfig<Input, Result>)
   }
 
   async function flush(profileId = activeProfileId): Promise<void> {
-    if (profileId === null || activeProfileId !== profileId || flushing.has(profileId) || retryTimers.has(profileId) || authPaused.has(profileId) || !online()) return;
+    if (profileId === null || activeProfileId !== profileId || flushing.has(profileId) || retryTimers.has(profileId) || authPaused.has(profileId) || lastErrors.get(profileId) === "demo_quota" || !online()) return;
     let entries = entriesFor(profileId);
     if (entries.length === 0) return;
     flushing.add(profileId);
@@ -275,7 +295,12 @@ export function createOutbox<Input, Result>(config: OutboxConfig<Input, Result>)
 
   function retry(profileId: number) {
     if (authPaused.has(profileId)) return;
+    for (const key of unpersisted) {
+      const item = pending.get(key);
+      if (item?.profileId === profileId && persistPending(key, item)) unpersisted.delete(key);
+    }
     clearRetry(profileId);
+    notify();
     void flush(profileId);
   }
 
@@ -295,20 +320,43 @@ export function createOutbox<Input, Result>(config: OutboxConfig<Input, Result>)
 
   function enqueue(profileId: number, input: Input, onSynced?: (result: Result) => void) {
     refreshPending();
-    if (config.maxPending !== undefined && pending.size >= config.maxPending) {
-      const oldest = pending.entries().next();
-      if (!oldest.done) {
-        const [oldestKey, oldestItem] = oldest.value;
+    const key = config.keyOf(profileId, input);
+    if (/[\uD800-\uDFFF]/u.test(key)) {
+      addRejected({ profileId, raw: { profileId, input }, errorCode: config.invalidStoredCode }, true);
+      notify();
+      return;
+    }
+    // A reused key still awaiting deletion refers to the previous submission.
+    if (awaitingRemoval.has(key)) {
+      notify();
+      return;
+    }
+    if (config.maxPending !== undefined && !pending.has(key)) {
+      const profileEntries = [...pending.entries()].filter(([, item]) => item.profileId === profileId);
+      let oldest: Entry<Input, Result> | undefined;
+      if (profileEntries.length >= config.maxPending) {
+        const timestampOf = config.timestampOf;
+        for (const candidate of profileEntries) {
+          if (inFlightKeys.has(candidate[0])) continue;
+          if (!oldest || (timestampOf && timestampOf(candidate[1].input) < timestampOf(oldest[1].input))) oldest = candidate;
+        }
+      }
+      if (oldest) {
+        const [oldestKey, oldestItem] = oldest;
         pending.delete(oldestKey);
-        if (addRejected({ profileId: oldestItem.profileId, raw: { profileId: oldestItem.profileId, input: oldestItem.input }, errorCode: "queue_capacity" }, true)) removeEntry(entryPrefix, encodeURIComponent(oldestKey));
-        else suppressedPending.add(oldestKey);
+        unpersisted.delete(oldestKey);
+        if (addRejected({ profileId, raw: { profileId, input: oldestItem.input }, errorCode: "queue_capacity" }, true)) {
+          removePendingEntry(oldestKey);
+        } else {
+          suppressedPending.set(oldestKey, profileId);
+        }
       }
     }
-    const key = config.keyOf(profileId, input);
     const item = { profileId, input, onSynced };
     suppressedPending.delete(key);
     pending.set(key, item);
-    persistPending(key, item);
+    if (persistPending(key, item)) unpersisted.delete(key);
+    else unpersisted.add(key);
     notify();
     if (profileId === activeProfileId && !retryTimers.has(profileId) && !authPaused.has(profileId)) void flush(profileId);
   }
@@ -322,13 +370,21 @@ export function createOutbox<Input, Result>(config: OutboxConfig<Input, Result>)
     refreshRejected();
     const visible = visibleRejected(profileId);
     const pendingFailed = failedProfiles.has(profileId);
+    const storageFailed = [...unpersisted].some((key) => pending.get(key)?.profileId === profileId)
+      || [...suppressedPending.values()].includes(profileId);
     return {
       pendingCount: pendingCount(profileId, sessionId),
       rejectedCount: visible.length,
       failed: pendingFailed || visible.length > 0,
       pendingFailed,
+      storageFailed,
       errorCode: lastErrors.get(profileId) ?? visible[0]?.errorCode ?? null,
     };
+  }
+
+  function exportPending(profileId: number): string {
+    refreshPending();
+    return JSON.stringify([...pending.values()].flatMap((item) => item.profileId === profileId ? [item.input] : []), null, 2);
   }
 
   function exportRejected(profileId: number): string {
@@ -338,20 +394,16 @@ export function createOutbox<Input, Result>(config: OutboxConfig<Input, Result>)
 
   function discardRejected(profileId: number) {
     refreshRejected();
-    for (let index = rejected.length - 1; index >= 0; index -= 1) {
-      if (rejected[index].profileId === null || rejected[index].profileId === profileId) rejected.splice(index, 1);
+    for (const [key, item] of rejected) {
+      if (item.profileId === profileId) rejected.delete(key);
     }
     for (const [key, raw] of storedEntries(rejectedPrefix)) {
-      const row = typeof raw === "object" && raw !== null ? raw as Partial<RejectedEntry> : null;
-      if (!row || row.profileId === null || row.profileId === profileId) removeEntry(rejectedPrefix, key);
+      if (normalizeRejected(raw).profileId === profileId) removeEntry(rejectedPrefix, key);
     }
-    for (const [storedKey, raw] of storedEntries(entryPrefix)) {
-      const key = decodeEntryKey(storedKey);
-      const row = typeof raw === "object" && raw !== null ? raw as { profileId?: unknown } : null;
-      if (suppressedPending.has(key) && row?.profileId === profileId) {
-        removeEntry(entryPrefix, storedKey);
-        suppressedPending.delete(key);
-      }
+    for (const [key, owner] of suppressedPending) {
+      if (owner !== profileId) continue;
+      removePendingEntry(key);
+      suppressedPending.delete(key);
     }
     if (visibleRejected(profileId).length === 0 && pendingCount(profileId) === 0) {
       failedProfiles.delete(profileId);
@@ -363,10 +415,12 @@ export function createOutbox<Input, Result>(config: OutboxConfig<Input, Result>)
   function resetForTests() {
     for (const profileId of retryTimers.keys()) clearRetry(profileId);
     pending.clear();
+    unpersisted.clear();
     suppressedPending.clear();
+    awaitingRemoval.clear();
     inFlightKeys.clear();
     peerAcknowledgedKeys.clear();
-    rejected.splice(0);
+    rejected.clear();
     removeEntries(entryPrefix);
     removeEntries(rejectedPrefix);
     try { localStorage.removeItem(storageKey); } catch { /* test cleanup */ }
@@ -383,15 +437,15 @@ export function createOutbox<Input, Result>(config: OutboxConfig<Input, Result>)
     if (!event.key?.startsWith(storageKey)) return;
     if (event.newValue === null && event.key.startsWith(entryPrefix)) {
       const key = decodeEntryKey(event.key.slice(entryPrefix.length));
-      if (inFlightKeys.has(key)) peerAcknowledgedKeys.add(key);
-      else pending.delete(key);
+      if (!unpersisted.has(key)) {
+        if (inFlightKeys.has(key)) peerAcknowledgedKeys.add(key);
+        else pending.delete(key);
+      }
     }
     if (event.newValue === null && event.oldValue !== null && event.key.startsWith(rejectedPrefix)) {
       let removed: unknown;
       try { removed = JSON.parse(event.oldValue); } catch { removed = event.oldValue; }
-      const match = JSON.stringify(normalizeRejected(removed));
-      const index = rejected.findIndex((item) => JSON.stringify(item) === match);
-      if (index >= 0) rejected.splice(index, 1);
+      rejected.delete(JSON.stringify(normalizeRejected(removed)));
     }
     notify();
   }
@@ -421,5 +475,5 @@ export function createOutbox<Input, Result>(config: OutboxConfig<Input, Result>)
     return current;
   }
 
-  return { flush, retry, setProfile, enqueue, pendingCount, status, exportRejected, discardRejected, resetForTests, syncStorageEvent, useStatus };
+  return { flush, retry, setProfile, enqueue, pendingCount, status, exportPending, exportRejected, discardRejected, resetForTests, syncStorageEvent, useStatus };
 }

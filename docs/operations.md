@@ -1,70 +1,4 @@
-# Deployment and operations
-
-[Documentation index](README.md)
-
-Commands marked **remote** contact Cloudflare or the deployed hostname. Remote
-migrations, seeding, deploys and audio generation change shared resources.
-Commands with `--local` use local D1 only. No commands here run automatically.
-
-## Deploy
-
-**Remote:** `whoami` checks the account; migrations, seed and deploy write remote
-resources. The `curl` commands below only read the deployed site.
-
-```sh
-npx wrangler whoami
-npx wrangler d1 migrations apply hanja --remote
-npm run seed:remote
-npm run deploy
-curl -i https://hanja.uiseoya.com/api/health
-curl -i https://hanja.uiseoya.com/detail/%E4%B8%80
-```
-
-Run remote migrations and the seed before deploying Worker code that depends
-on them. Only apply reviewed, merged migrations. Before deploying dependent
-Worker code, verify the expected remote schema with read-only checks such as
-`PRAGMA table_info(table_name)` or a query of `sqlite_schema`. Then verify the
-root SPA, one deep link, and `/api/health` after deploy.
-`hanja.uiseoya.com` is deliberately public so it works on remote devices
-without a Cloudflare login. Cloudflare Access is off, and the app does not
-implement Internet account authentication. Use read-only checks from a shell
-with no existing app session:
-
-```sh
-curl -s -o /dev/null -w "%{http_code}\n" https://hanja.uiseoya.com/          # 200
-curl -s -o /dev/null -w "%{http_code}\n" https://hanja.uiseoya.com/api/profiles # 200
-curl -s -o /dev/null -w "%{http_code}\n" https://hanja.uiseoya.com/api/health   # 401 until a profile is selected
-```
-
-### Cached reading audio
-
-**Remote:** bucket creation, deployment and generation/upload change Cloudflare
-resources; ADC configuration changes local credentials. HEAD checks are read-only.
-
-The committed curriculum produces 3,866 unique character clips: 1,000 Korean,
-2,211 Japanese, and 655 Chinese. `npm run audio:generate` also generates 503
-unique example-sentence clips for the speaking screen (236 Japanese, 267
-Chinese, keyed by Tatoeba sentence id) — Korean has no speaking screen and
-is skipped.
-
-First-time setup must deploy the audio route before generation. The generator
-uses `HEAD /api/audio/...` to skip clips already stored in R2; the old API
-router does not expose that route.
-
-1. Enable R2 in the Cloudflare dashboard.
-2. Create the bound bucket: `npx wrangler r2 bucket create hanja-audio`.
-3. Deploy the Worker and empty audio route: `npm run deploy`.
-4. Configure Google ADC with a quota project, or set
-   `GOOGLE_CLOUD_ACCESS_TOKEN` and `GOOGLE_CLOUD_PROJECT`.
-5. Only if an operator later enables Access for the audio path, set
-   `CF_ACCESS_CLIENT_ID` and `CF_ACCESS_CLIENT_SECRET` from a service token
-   authorized for `hanja.uiseoya.com/api/audio/*`. Never bypass all `/api/*`.
-6. Generate and upload missing clips: `npm run audio:generate`.
-
-Future runs of `npm run audio:generate` issue `HEAD` checks through the audio
-route, which runs before profile-session middleware, and synthesize only missing
-character keys. `--force` skips those checks; use it only when every selected
-clip must be regenerated.
+# Operations
 
 ## D1 migrations
 
@@ -113,6 +47,7 @@ than rebuilding later events. Legacy queued reviews without an answer time use
 receipt time. The server rejects timestamps over five minutes in the future and
 clamps smaller clock skew to receipt time.
 
+
 ## Optional profile PIN
 
 Each learner profile can use a four-digit PIN on unattended or shared screens.
@@ -123,6 +58,36 @@ possibilities and is not strong Internet account security or protection for
 copied D1 contents, so Worker-side throttling applies independently to each profile.
 Activity extends a two-hour session window, while closing the browser clears
 the session.
+
+PIN guesses are counted on separate tracks, so nobody's failures refill or
+trigger another's backoff. A caller is *trusted* when it presents a device
+credential for that profile (the `hanja_device` cookie, or the
+`x-hanja-device` header for native clients) or an existing session.
+
+- Trusted failures use `pin_failures` / `pin_locked_until`: exponential backoff
+  up to 15 minutes, never disabled.
+- Everyone else uses `untrusted_pin_failures` / `untrusted_locked_until`: the
+  same backoff, and after 11 failures PIN unlock is disabled for untrusted
+  callers (403 `pin_disabled`). A trusted unlock does not refill this counter;
+  setting or changing the PIN, an admin reset and a recovery clear it. A
+  successful untrusted unlock also clears it, since that needs the PIN.
+- Recovery-code attempts use their own `recovery_*` counter.
+
+So anonymous guesses can neither lock the owner's devices nor be reset by the
+owner's own unlocks. The admin then uses the one-time recovery code, and
+`/api/pin/recover` returns the next recovery code immediately. Other profiles
+have no recovery code: the admin resets a child's PIN in Settings ("PIN 재설정"
+next to the profile) or with `POST /api/profiles/:id/pin`
+(`{"pin":"1234"}`), which also ends that profile's sessions and device
+credentials. The unlock screen tells a disabled non-admin profile to ask the
+admin instead of offering a recovery code. `GET /api/pin/state` reports
+`disabled: true` when the PIN is disabled for the caller.
+
+Native clients receive a signed `deviceToken` (valid about 400 days, separate
+from the session token) in the unlock and recover responses, keep one per
+profile in app storage, and send them comma-separated in `x-hanja-device`. That
+makes the app a trusted device, so anonymous web guesses cannot disable its
+PIN unlock.
 
 Native clients cannot use the `SameSite=Strict` cookie. They send
 `x-hanja-session-transport: bearer` to `POST /api/profiles/select`,
@@ -144,7 +109,9 @@ Audio needs no CORS because the app plays it through media elements.
 The admin profile has a one-time recovery code. It is shown once, when the admin
 first sets a PIN or, for an admin PIN set before recovery codes existed, after
 the next successful unlock. On the admin unlock screen, "PIN을 잊으셨나요?"
-accepts that code (with the same lockout as PIN attempts), clears the admin PIN
+accepts that code (with its own backoff, independent of PIN attempts, so wrong PINs
+never block recovery; after 11 wrong PINs the admin PIN is disabled until the
+code is used), clears the admin PIN
 and its code, and signs in; the admin can then set a new PIN, which issues a new
 code. Recovery codes exist only for the admin, and the admin cannot reset
 another profile's PIN.
@@ -154,13 +121,59 @@ credential reset for only the affected profile, preserving its learner tables. R
 are invalidated without making the profile unusable. The admin PIN must remain
 set whenever multiple profiles exist.
 
+## Profile list privacy and guest accounts
+
+`GET /api/profiles` returns real profile names only to a caller that holds a
+real session, carries the `hanja_device` cookie (set by a successful PIN unlock
+or recovery in that browser, 400 days, rotated with the PIN), or when the only
+profile has no PIN. Everyone else, guests included, gets one nameless
+admin entry (`관리자`) so the owner can still unlock on a new device; family
+members on a new device appear after the admin unlocks there once. Native
+clients get no device cookie, so after their token expires they also see only
+the admin entry. The same trust (real session, device cookie, or the flag
+below) is required to select a PIN-less non-admin profile, so a hidden profile
+cannot be entered by guessing its id (`403 device_not_trusted`).
+
+The lone PIN-less profile still signs in automatically without a device
+cookie. That setup is public by design (see [Optional profile PIN](#optional-profile-pin)): nothing
+else exists to protect, and gating it would lock a PIN-less owner out with no
+way to earn the cookie. Set an admin PIN before exposing the site. A rejected
+session cookie never falls back to it unless the cookie was for that same
+profile, so an expired guest cookie gets `401` and is cleared.
+
+To list every profile anonymously, as before, start the Worker
+with `--var ALLOW_PROFILE_LIST:true` (e2e does) or set it in `vars`; it defaults
+to off.
+
+Visitors can continue as a guest: "Continue as guest" on the landing page, the
+"게스트" tile in the profile picker, or "게스트로 둘러보기" on the unlock screen.
+Each calls `POST /api/demo/session`. Every guest gets a private profile named
+`게스트` (`is_demo = 1`, no PIN, onboarded, Japanese track only). Guests never
+share an account, never see each other, and never see real profiles.
+
+- A guest session lasts 7 days after the last activity, and never more than
+  30 days after creation. Every guest request atomically checks and moves the
+  server-owned `demo_active_at` (migration 0034, written only from the Worker
+  clock, never from client data or `updated_at`) and renews the cookie to
+  expire at the same moment. An expired guest is rejected and then deleted,
+  with its data, by the next guest create.
+- Calling the endpoint again from a browser that still holds a valid guest
+  session resumes that same profile and its progress; otherwise it creates a
+  new one.
+- Limits: 5 creates per client IP per hour (hashed `CF-Connecting-IP`), 200
+  live guest profiles, 2,000 writes per guest profile.
+- Guests cannot change a PIN, manage profiles, or be selected by id. Guest rows
+  do not count toward the five-profile limit. Settings shows guests a notice
+  that progress stays on this browser for 7 days, with a link to sign in, which
+  ends the guest session.
+
 ## Backups
 
 Before remote migrations or operator credential resets, export D1 outside the
 repository. **Remote read, local write:**
 
 ```sh
-npx wrangler d1 export hanja --remote --output=../hanja-backup.sql
+npx wrangler d1 export DB --remote --config wrangler.production.jsonc --output=../hanja-backup.sql
 ```
 
 The export contains learner data and credential hashes/secrets; keep it private.

@@ -46,6 +46,7 @@ function installStubs() {
     stop() { if (this.state === "inactive") return; this.state = "inactive"; this.ondataavailable?.({ data: new Blob(["x"], { type: this.mimeType }) }); this.onstop?.(new Event("stop")); }
   }
   class Recognition {
+    processLocally = false;
     lang = ""; interimResults = false; maxAlternatives = 1; onresult = null; onerror = null; onend = null;
     start() {}
     stop() { this.onresult?.({ results: [[{ transcript: window.__heard ?? "" }]] }); this.onend?.(); }

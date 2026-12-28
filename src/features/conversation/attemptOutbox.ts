@@ -32,6 +32,7 @@ const attempts = createOutbox<SubmitConversationAttemptRequest, SubmitConversati
   invalidStoredCode: "invalid_stored_conversation_attempt",
   batchSize: MAX_REVIEW_BATCH_SIZE,
   maxPending: 500,
+  timestampOf: (input) => input.answeredAt,
   rejectionMarksFailure: true,
   send: async (profileId, inputs) => {
     const response = await apiClient.submitConversationAttempts(profileId, inputs);
@@ -48,4 +49,9 @@ export const retryPendingConversationAttempts = attempts.retry;
 export const setConversationAttemptProfile = attempts.setProfile;
 export const enqueuePendingConversationAttempt = attempts.enqueue;
 export const pendingConversationAttemptCount = attempts.pendingCount;
+export const conversationAttemptStatus = attempts.status;
+export const useConversationAttemptStatus = attempts.useStatus;
+export const exportPendingConversationAttempts = attempts.exportPending;
+export const exportRejectedConversationAttempts = attempts.exportRejected;
+export const discardRejectedConversationAttempts = attempts.discardRejected;
 export const resetConversationAttemptOutboxForTests = attempts.resetForTests;

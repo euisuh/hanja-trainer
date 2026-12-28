@@ -156,7 +156,7 @@ describe("durable session summaries", () => {
     vi.stubGlobal("navigator", { onLine: true });
     const dispatchEvent = vi.fn();
     vi.stubGlobal("window", { dispatchEvent });
-    let rejectFirst!: (reason: unknown) => void;
+    let rejectFirst!: (reason: ApiClientError) => void;
     const first = new Promise<ProfileResponse>((_resolve, reject) => { rejectFirst = reject; });
     vi.spyOn(apiClient, "createSession").mockReturnValueOnce(first).mockResolvedValueOnce({ ...profile, id: 2 });
 
@@ -270,11 +270,12 @@ describe("durable session summaries", () => {
   });
 
   it.each([
-    ["an empty error code", JSON.stringify({ profileId: 1, raw: {}, errorCode: "" })],
-    ["an empty stored value", ""],
-  ])("removes a normalized malformed rejection with %s when another tab discards it", async (_name, oldValue) => {
+    ["an invalid object", { sessionId: null }],
+    ["an empty payload", ""],
+  ])("removes a normalized rejection with %s when another tab discards it", async (_name, raw) => {
     const storage = localStorageStub();
     const key = `${storageKey}:rejected:peer-malformed`;
+    const oldValue = JSON.stringify({ raw, errorCode: "invalid_stored_rejection", profileId: 1, extra: true });
     storage.setItem(key, oldValue);
     vi.stubGlobal("localStorage", storage);
     vi.resetModules();
@@ -291,7 +292,7 @@ describe("durable session summaries", () => {
     const storage = localStorageStub();
     vi.stubGlobal("localStorage", storage);
     vi.stubGlobal("navigator", { onLine: true });
-    let reject!: (error: unknown) => void;
+    let reject!: (error: ApiClientError) => void;
     const create = vi.spyOn(apiClient, "createSession").mockImplementation(() => new Promise((_, fail) => { reject = fail; }));
     setSessionSummaryProfile(1);
     enqueuePendingSummary(1, summary("peer-saved"));
@@ -307,16 +308,19 @@ describe("durable session summaries", () => {
     expect(storedValues(storage, `${storageKey}:rejected:`)).toEqual([]);
   });
 
-  it("discards a malformed per-entry rejection", async () => {
+  it("discards a profile's rejection while preserving a malformed unowned entry", async () => {
     const storage = localStorageStub();
     const key = `${storageKey}:rejected:malformed`;
     storage.setItem(key, "null");
+    const ownedKey = `${storageKey}:rejected:owned`;
+    storage.setItem(ownedKey, JSON.stringify({ profileId: 1, raw: null, errorCode: "invalid_stored_rejection" }));
     vi.stubGlobal("localStorage", storage);
     vi.resetModules();
     const fresh = await import("./useSessionSummary");
 
     expect(() => fresh.discardRejectedSummaries(1)).not.toThrow();
-    expect(storage.getItem(key)).toBeNull();
+    expect(storage.getItem(key)).toBe("null");
+    expect(storage.getItem(ownedKey)).toBeNull();
     fresh.resetSessionSummaryForTests();
   });
 
@@ -399,7 +403,7 @@ describe("durable session summaries", () => {
     const connection = { onLine: false };
     vi.stubGlobal("localStorage", storage);
     vi.stubGlobal("navigator", connection);
-    let reject!: (error: unknown) => void;
+    let reject!: (error: Error) => void;
     vi.spyOn(apiClient, "createSession").mockImplementation(() => new Promise((_resolve, fail) => { reject = fail; }));
     setSessionSummaryProfile(1);
     enqueuePendingSummary(1, summary("peer-lost"));

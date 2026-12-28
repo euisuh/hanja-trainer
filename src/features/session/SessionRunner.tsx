@@ -149,8 +149,7 @@ export function SessionRunner({
   const item = mode === "placement" && !externalQueue ? placementItem : issuedUnitTestCard?.entry ?? issuedNormalCard?.entry ?? queue[index];
   const correction = issuedNormalCard?.correction === true;
   const remainingCorrections = normalQueue.slice(index).filter((candidate) => candidate.correction).length;
-  const requiredUnitTestCards = queue.filter((entry) => entry.kind === "reading").length;
-  const queueLength = mode === "placement" && !externalQueue ? length : mode === "unit-test" ? requiredUnitTestCards : queue.filter((entry) => entry.kind !== "compare").length;
+  const queueLength = mode === "placement" && !externalQueue ? length : queue.filter((entry) => entry.kind !== "compare").length;
   const completedBefore = mode === "placement" && !externalQueue ? index : normalMode ? normalQueue.slice(0, index).filter(({ correction, entry }) => !correction && entry.kind !== "compare").length : queue.slice(0, index).filter((entry) => entry.kind !== "compare").length;
   const compare = item?.kind === "compare";
   const progress = mode === "unit-test" ? clearedUnitTestCards.size : completedBefore + Number(!correction && item?.kind !== "compare");
@@ -239,7 +238,7 @@ export function SessionRunner({
       if (isCorrect) setSessionAnnouncement((current) => ({ sequence: current.sequence + 1, text: "정답입니다. 다음 문항으로 이동합니다." }));
     }
     const answeredIndex = index;
-    if (mode !== "unit-test") submit({ cardIndex: issuedNormalCard?.originalCardIndex ?? index, answeredAt: answeredAt.toISOString(), characterKey: item.character.key, ...(item.kind === "word" ? { wordId: item.word.id } : {}), track: item.track, correct: isCorrect, skipped: isSkipped, elapsedMs, mode }, (response) => {
+    if (mode !== "unit-test") submit({ cardIndex: issuedNormalCard?.originalCardIndex ?? index, answeredAt: answeredAt.toISOString(), characterKey: item.character.key, wordId: item.kind === "word" ? item.word.id : undefined, track: item.track, correct: isCorrect, skipped: isSkipped, elapsedMs, mode }, (response) => {
       if (currentIndex.current === answeredIndex && mode !== "placement") setNextInterval(response.dueLabel);
     });
     const gained = isCorrect ? correctAnswerXp(combo) : 0;
@@ -353,7 +352,7 @@ export function SessionRunner({
 
   // Android back pauses the session (or closes the pause dialog) instead of leaving it mid-card.
   // The native listener is registered once; the ref always runs the latest render's handlers.
-  const backRef = useRef(() => undefined as void);
+  const backRef = useRef<() => void>(() => undefined);
   useEffect(() => {
     backRef.current = () => { if (pausedRef.current) resumeSession(); else pauseSession(); };
   });
@@ -434,12 +433,12 @@ export function SessionRunner({
               : item.kind === "kun" && entry?.track === "jp" ? entry.kun
               : displayedReading
           }`;
-  const style = {
+  const style: CSSProperties & Record<`--session-${"accent" | "accent-text" | "soft" | "font"}`, string> = {
     "--session-accent": tracks[item.track].accent,
     "--session-accent-text": tracks[item.track].accentText,
     "--session-soft": tracks[item.track].soft,
     "--session-font": tracks[item.track].font,
-  } as CSSProperties;
+  };
   const displayOptions = item.kind !== "compare" && item.kind !== "meaning" && item.track === "jp" && onyomiScript === "hiragana"
     ? item.options.map((option) => ({ ...option, label: toHiragana(option.label) }))
     : item.kind !== "compare" ? item.options : [];

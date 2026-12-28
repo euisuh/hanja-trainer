@@ -111,8 +111,8 @@ function toTrack(row: DistractorRow): TrackEntry {
     return {
       ...base,
       track: "jp",
-      on: required(row.jp_on, "jp_on"),
-      kun: required(row.jp_kun, "jp_kun"),
+      on: row.jp_on === "-" ? null : row.jp_on,
+      kun: row.jp_kun === "-" ? null : row.jp_kun,
       kanken: required(row.jp_kanken, "jp_kanken"),
       jlpt: required(row.jp_jlpt, "jp_jlpt"),
     };
@@ -127,10 +127,12 @@ function toTrack(row: DistractorRow): TrackEntry {
   };
 }
 
+/* oxlint-disable anti-slop/no-runtime-typeof, anti-slop/no-unsafe-dictionary-type -- Validate JSON field types at the database read boundary. */
 function parseVariants(json: string): Partial<Record<Track, string>> {
   const parsed: unknown = JSON.parse(json);
   if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) throw new Error("Database row has invalid variants");
 
+  // SAFETY: The preceding guard verifies that parsed is a non-array object.
   const record = parsed as Record<string, unknown>;
   const variants: Partial<Record<Track, string>> = {};
   for (const track of TRACKS) {
@@ -138,6 +140,7 @@ function parseVariants(json: string): Partial<Record<Track, string>> {
   }
   return variants;
 }
+/* oxlint-enable anti-slop/no-runtime-typeof, anti-slop/no-unsafe-dictionary-type */
 
 function hydrate(rows: CharacterRow[]): CharacterEntry[] {
   const entries = new Map<number, CharacterEntry>();
@@ -239,16 +242,45 @@ export async function listByTrackLevel(db: D1Database, track: Track, levelOrd: n
   return hydrate(result.results);
 }
 
+// Option-pool entries only: key, meanings and tracks are real; variants, strokeCount, createdAt and sentences are placeholders.
 export async function listForTracks(db: D1Database, tracks: Track[]): Promise<CharacterEntry[]> {
   if (tracks.length === 0) return [];
-  const placeholders = tracks.map((_, index) => `?${index + 1}`).join(", ");
+  // Keep the option index independent of sentence fan-out and full detail columns.
+  // Its order matches the first curriculum occurrence of each character.
+  const result = await db.prepare(`
+    SELECT selected.*, c.key, c.meaning_ko AS meaningKo, c.meaning_en AS meaningEn
+    FROM (
+      SELECT ct.character_id, ct.track, ct.glyph, ct.level_ord, ct.kr_reading, ct.kr_level,
+        ct.jp_on, ct.jp_kun, ct.jp_kanken, ct.jp_jlpt, ct.cn_pinyin, ct.cn_meaning, ct.cn_hsk, ct.cn_tier,
+        cu.ord AS unit_ord, cum.ord AS member_ord,
+        ROW_NUMBER() OVER (PARTITION BY ct.character_id, ct.track ORDER BY cu.id IS NULL, cu.ord, cum.ord) AS occurrence
+      FROM character_tracks ct
+      LEFT JOIN curriculum_unit_members cum ON cum.character_id = ct.character_id
+        AND cum.unit_id IN (SELECT id FROM curriculum_units WHERE track = ct.track)
+      LEFT JOIN curriculum_units cu ON cu.id = cum.unit_id
+      WHERE ct.track IN (SELECT value FROM json_each(?1))
+    ) selected JOIN characters c ON c.id = selected.character_id
+    WHERE occurrence = 1
+    ORDER BY level_ord, unit_ord IS NULL, unit_ord, member_ord, c.key,
+      CASE track WHEN 'kr' THEN 1 WHEN 'jp' THEN 2 ELSE 3 END
+  `).bind(JSON.stringify(tracks)).all<DistractorRow & { key: string; meaningKo: string; meaningEn: string }>();
+  const entries = new Map<number, CharacterEntry>();
+  for (const row of result.results) {
+    const id = row.character_id;
+    const track = toTrack(row);
+    const character = entries.get(id);
+    if (character) character.tracks.push(track);
+    else entries.set(id, { id, key: row.key, meaningKo: row.meaningKo, meaningEn: row.meaningEn, variants: {}, strokeCount: null, createdAt: 0, tracks: [track], sentences: [] });
+  }
+  return [...entries.values()];
+}
+
+export async function listSessionCharacters(db: D1Database, ids: number[]): Promise<CharacterEntry[]> {
+  if (ids.length === 0) return [];
   const result = await db.prepare(`${SELECT_ENTRIES}
-    JOIN character_tracks selected ON selected.character_id = c.id AND selected.track IN (${placeholders})
-    LEFT JOIN curriculum_unit_members cum ON cum.character_id = c.id
-      AND cum.unit_id IN (SELECT id FROM curriculum_units WHERE track = selected.track)
-    LEFT JOIN curriculum_units cu ON cu.id = cum.unit_id
-    ORDER BY selected.level_ord, CASE WHEN cu.id IS NULL THEN 1 ELSE 0 END,
-      cu.ord, cum.ord, c.key, CASE ct.track WHEN 'kr' THEN 1 WHEN 'jp' THEN 2 ELSE 3 END, es.rank`).bind(...tracks).all<CharacterRow>();
+    WHERE c.id IN (SELECT value FROM json_each(?1))
+    ORDER BY c.id, CASE ct.track WHEN 'kr' THEN 1 WHEN 'jp' THEN 2 ELSE 3 END, es.rank, es.id
+  `).bind(JSON.stringify(ids)).all<CharacterRow>();
   return hydrate(result.results);
 }
 
@@ -320,7 +352,7 @@ export async function searchDistractors(
           ORDER BY ABS(ct.level_ord - ?2), ct.character_id
         ) AS reading_rank
       FROM character_tracks ct
-      WHERE ct.track = ?1 AND ct.character_id != ?3
+      WHERE ct.track = ?1 AND ct.character_id != ?3 AND (ct.track <> 'jp' OR ct.jp_on <> '-')
     ), excluded AS (
       SELECT CASE track WHEN 'kr' THEN kr_reading WHEN 'jp' THEN jp_on ELSE cn_pinyin END AS reading
       FROM character_tracks WHERE character_id = ?3 AND track = ?1

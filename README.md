@@ -12,7 +12,8 @@ single-user, keyboard-first app (1-4 answer, Enter advance, Esc pause) that also
 works on mobile. Example sentences come from real corpora and textbooks; none are
 AI-generated.
 
-Live demo: https://hanja.uiseoya.com (Continue as guest; no signup, progress kept 7 days in your browser)
+**Try the [hosted app](https://hanja.uiseoya.com).** Guest practice and public
+dictionary endpoints are part of the pending 0.2.0 release.
 
 ## How it works
 
@@ -23,9 +24,17 @@ work through situation scenes (ordering at a cafe, asking someone to repeat),
 say each line from a Korean cue, and shadow it. Talk sentences are
 Tatoeba-sourced; a small number of staff lines are authored for this app and
 labeled "authored for this app" on the card. Speech feedback runs in the
-browser (local recording, browser-provided recognition); the app stores no audio
-or transcript. It compares what was heard with the line and does not score
-pronunciation.
+browser. Recordings stay on the device. Automatic comparison requires local
+recognition and an installed language pack. Self-grading is available when
+automatic comparison is unavailable.
+
+Talk shows when speaking attempts could not be saved. Use its sync panel to
+retry pending attempts, export pending or rejected records, or clear rejected
+records after saving a copy. Android and iOS open the system share sheet for
+pending or rejected records.
+
+Profile XP is capped at 1 trillion. Higher XP values in imported backups are
+rejected, and session records continue to save once a profile reaches the cap.
 
 ## Screenshots
 
@@ -78,13 +87,15 @@ Mobile (390 px wide):
 
 ## Status and limits
 
+- The app interface is in Korean. Curriculum readings cover all three tracks.
 - About 160 authored Talk lines (listed in `data/conversation/audio-todo.json`)
   have no generated audio yet; the card falls back to the browser's
   `speechSynthesis` voice, which varies by device and can be absent.
 - Speech feedback compares the recognizer's transcript with the target line. It
   is a text diff, not a pronunciation or pitch-accent score.
 - Guest accounts are per-visitor sandboxes: a fresh profile per browser, kept
-  7 days, never shared or merged.
+  7 days. Guests can export progress and restore it from a regular profile.
+  Progress backups use compact JSON. Exports over the 16 MiB restore limit carry an HTTP warning.
 - The mobile wrappers build in CI but are not published to any store.
 - Open items are tracked in [GitHub issues](https://github.com/euisuh/hanja-trainer/issues).
 
@@ -106,11 +117,13 @@ write queue retries answers with their original timestamps. See
 ## Quick start
 
 ```sh
-npm install
+npm ci
 npx wrangler d1 migrations apply hanja --local
 npm run seed:local
 npm run dev
 ```
+
+For remote hosting see [Deploy your own](docs/deploy.md).
 
 ## Design decisions
 
@@ -128,7 +141,10 @@ npm run dev
 - [Components, schema and request flow](docs/architecture.md)
 - [Design decisions](docs/decisions.md)
 - [Local setup, checks, tests and e2e](docs/development.md)
-- [Deploy, migrations, PINs and backups](docs/deployment.md)
+- [Deploy your own](docs/deploy.md)
+- [Migrations, diagnostics and PINs](docs/operations.md)
+- [Profiles, progress backups and install](docs/using.md)
+- [Public data, MCP server and flashcards](docs/public-data.md)
 - [Capacitor setup and builds](docs/mobile.md)
 - [Mobile roadmap](docs/mobile-roadmap.md)
 - [Internal store distribution](docs/store-release.md)

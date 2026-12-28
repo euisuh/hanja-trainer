@@ -89,3 +89,24 @@ test("keeps pending records through the connection error gate, retry, and reload
   await expect(page.getByRole("button", { name: "다시 시도" })).toBeVisible();
   expect(await storedValues(page, entryPrefix)).toEqual(pending);
 });
+
+test("confirms and discards an archived Talk attempt", async ({ page }) => {
+  const key = "hanja-trainer:pending-conversation-attempts:rejected:example";
+  const value = JSON.stringify({ profileId: 1, raw: { input: { clientAttemptId: "archived" } }, errorCode: "invalid_stored_conversation_attempt" });
+  await page.addInitScript(({ key, value }) => localStorage.setItem(key, value), { key, value });
+  await page.goto("/home");
+
+  const status = page.getByRole("status").filter({ hasText: "저장하지 못한 말하기 기록 1건" });
+  await expect(status).toBeVisible();
+  const download = page.waitForEvent("download");
+  await status.getByRole("button", { name: "보관 기록 내보내기" }).click();
+  expect((await download).suggestedFilename()).toBe("hanja-rejected-talk-1.json");
+
+  page.once("dialog", (dialog) => dialog.dismiss());
+  await status.getByRole("button", { name: "보관 기록 삭제" }).click();
+  await expect(status).toBeVisible();
+  page.once("dialog", (dialog) => dialog.accept());
+  await status.getByRole("button", { name: "보관 기록 삭제" }).click();
+  await expect(status).toHaveCount(0);
+  expect(await page.evaluate((entry) => localStorage.getItem(entry), key)).toBeNull();
+});

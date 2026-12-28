@@ -2,14 +2,14 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { parseSeed } from "../scripts/seed";
 import { initialState } from "./fsrs";
-import type { CharacterEntry, SeedCharacterEntry, Track, TrackEntry, WordEntry } from "./types";
+import { TRACKS, type CharacterEntry, type SeedCharacterEntry, type Track, type WordEntry } from "./types";
 import { buildKunItem, buildMeaningItem, buildQueue, buildReadingItem, buildUnitTestQueue, buildWordItem, meaningFor, reviewKey } from "./buildQueue";
 
 function character(id: number): CharacterEntry {
   const glyph = String.fromCodePoint(0x4e00 + id);
   return {
     id, key: glyph, meaningEn: `meaning-${id}`, meaningKo: `뜻-${id}`, variants: {}, strokeCount: id, createdAt: 0,
-    tracks: (["kr", "jp", "cn"] as Track[]).map((track) => track === "kr"
+    tracks: TRACKS.map((track) => track === "kr"
       ? { characterId: id, track, glyph, reading: `훈 ${id}`, level: "8급", levelOrd: 1 }
       : track === "jp"
         ? { characterId: id, track, glyph, on: `オン${id}`, kun: `くん${id}`, kanken: "10級", jlpt: "N5", levelOrd: 1 }
@@ -54,7 +54,7 @@ function seededCharacters(): CharacterEntry[] {
   const files = ["kr-8geup", "kr-7geup", "jp-jlpt-n5", "jp-jlpt-n4", "cn-hsk1", "cn-hsk2"];
   const merged = new Map<string, SeedCharacterEntry>();
   for (const file of files) {
-    for (const item of parseSeed(JSON.parse(readFileSync(`data/characters/${file}.json`, "utf8")) as unknown).characters) {
+    for (const item of parseSeed(JSON.parse(readFileSync(`data/characters/${file}.json`, "utf8"))).characters) {
       const existing = merged.get(item.key);
       merged.set(item.key, existing ? { ...existing, tracks: [...existing.tracks, ...item.tracks.filter((entry) => !existing.tracks.some((known) => known.track === entry.track))] } : item);
     }
@@ -63,7 +63,7 @@ function seededCharacters(): CharacterEntry[] {
     ...item,
     id: index + 1,
     createdAt: 0,
-    tracks: item.tracks.map((entry) => ({ ...entry, characterId: index + 1 }) as TrackEntry),
+    tracks: item.tracks.map((entry) => ({ ...entry, characterId: index + 1 })),
     sentences: [],
   }));
 }
@@ -270,7 +270,7 @@ describe("buildQueue", () => {
     if (!item || item.kind !== "reading" || !entry) return;
     expect(item.options.every((option) => Object.keys(option).join() === "label")).toBe(true);
     expect(item.options.some((option) => option.label.includes(item.character.meaningEn) || option.label.includes(item.character.meaningKo))).toBe(false);
-    if (entry.track === "jp") expect(item.options.some((option) => option.label.includes(entry.kun))).toBe(false);
+    if (entry.track === "jp") expect(item.options.some((option) => option.label.includes(entry.kun ?? "-"))).toBe(false);
   });
 
   it("keeps Korean glosses for Korean and Japanese tracks", () => {
@@ -323,17 +323,17 @@ describe("buildQueue", () => {
     expect(item.options.some((option) => option.label === "뜻-5")).toBe(false);
   });
 
-  it("quizzes Japanese kun readings without ever offering the なし sentinel", () => {
+  it("quizzes Japanese kun readings without offering a missing reading", () => {
     const corpus = characters.map((item, index) => ({
       ...item,
-      tracks: item.tracks.map((entry) => entry.track === "jp" && index === 0 ? { ...entry, kun: "なし" } : entry),
+      tracks: item.tracks.map((entry) => entry.track === "jp" && index === 0 ? { ...entry, kun: null } : entry),
     }));
     const queue = buildQueue({ characters: corpus, enabledTracks: ["jp"], length: 8, mode: "lesson", random: random(3) });
     const kun = queue.filter((item) => item.kind === "kun");
 
     expect(kun.length).toBeGreaterThan(0);
     expect(kun.every((item) => item.character.id !== 1)).toBe(true);
-    expect(kun.flatMap((item) => item.options).every((option) => option.label !== "なし")).toBe(true);
+    expect(kun.flatMap((item) => item.options).every((option) => option.label !== "" && option.label !== "-")).toBe(true);
   });
 
   it("prioritizes pinyin tone variants and Japanese minimal pairs", () => {
@@ -481,19 +481,27 @@ describe("buildQueue", () => {
     for (const item of corpus) {
       for (const entry of item.tracks) {
         const card = buildReadingItem(item, entry.track, corpus, item.id, random(item.id));
-        expect(card, `${item.key}:${entry.track}`).toBeDefined();
-        expect(new Set(card?.options.map((option) => option.label)).size, `${item.key}:${entry.track}`).toBe(4);
-        if (entry.track === "jp" && corpus.some((candidate) => candidate.id !== item.id && candidate.tracks.some((other) => other.track === "jp" && other.on !== entry.on && other.on.split("・").length === entry.on.split("・").length))) {
-          expect(card?.options.filter((option) => option.label.split("・").length === entry.on.split("・").length).length, `${item.key}:jp shape`).toBeGreaterThan(1);
+        if (entry.track === "jp" && entry.on === null) {
+          expect(card, `${item.key}: missing on`).toBeUndefined();
+        } else {
+          expect(card, `${item.key}:${entry.track}`).toBeDefined();
+          expect(new Set(card?.options.map((option) => option.label)).size, `${item.key}:${entry.track}`).toBe(4);
+          if (entry.track === "jp") {
+            const segments = entry.on?.split("・").length;
+            if (corpus.some((candidate) => candidate.id !== item.id && candidate.tracks.some((other) => other.track === "jp" && other.on !== entry.on && other.on?.split("・").length === segments))) {
+              expect(card?.options.filter((option) => option.label.split("・").length === segments).length, `${item.key}:jp shape`).toBeGreaterThan(1);
+            }
+          }
         }
         const meaning = buildMeaningItem(item, entry.track, corpus, item.id, random(item.id));
         expect(meaning, `${item.key}:${entry.track} meaning`).toBeDefined();
         expect(new Set(meaning?.options.map((option) => option.label)).size, `${item.key}:${entry.track} meaning`).toBe(4);
-        if (entry.track === "jp" && entry.kun !== "なし") {
+        if (entry.track === "jp" && entry.kun !== null) {
           const kun = buildKunItem(item, corpus, item.id, random(item.id));
           expect(kun, `${item.key}:jp kun`).toBeDefined();
           expect(new Set(kun?.options.map((option) => option.label)).size, `${item.key}:jp kun`).toBe(4);
-          expect(kun?.options.some((option) => option.label === "なし")).toBe(false);
+          expect(kun?.options[kun.answerIndex].label).toBe(entry.kun);
+          expect(kun?.options.every(({ label }) => label !== "" && label !== "-")).toBe(true);
         }
       }
     }

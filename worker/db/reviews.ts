@@ -106,12 +106,16 @@ export async function upsertState(
   await prepareUpsertState(db, profileId, characterId, track, state).run();
 }
 
-export function prepareUpsertState(db: D1Database, profileId: number, characterId: number, track: Track, state: ReviewState): D1PreparedStatement {
+export function prepareUpsertState(db: D1Database, profileId: number, characterId: number, track: Track, state: ReviewState, expectedReps: number | null = null): D1PreparedStatement {
   return db.prepare(`
     INSERT INTO review_states (
       profile_id, character_id, track, stability, difficulty, elapsed_days, scheduled_days,
       learning_steps, reps, lapses, state, last_review, due, correct_count, total_count
-    ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)
+    ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8,
+      CASE WHEN ?16 IS NULL OR ?16 = COALESCE((
+        SELECT reps FROM review_states WHERE profile_id = ?1 AND character_id = ?2 AND track = ?3
+      ), -1) THEN ?9 END,
+      ?10, ?11, ?12, ?13, ?14, ?15)
     ON CONFLICT (profile_id, character_id, track) DO UPDATE SET
       stability = excluded.stability,
       difficulty = excluded.difficulty,
@@ -141,6 +145,7 @@ export function prepareUpsertState(db: D1Database, profileId: number, characterI
     state.due.getTime(),
     state.correctCount,
     state.totalCount,
+    expectedReps,
   );
 }
 
@@ -204,8 +209,10 @@ export async function getStatsForCharacter(
       ORDER BY answered_at, id
     `).bind(profileId, characterId),
   ]);
-  const states = (statesResult.results as unknown as StateRow[]).map(hydrate);
-  const logs = logsResult.results as unknown as LogRow[];
+  // SAFETY: SELECT_STATE is the projection used by the state hydration queries.
+  const states = (statesResult.results as StateRow[]).map(hydrate);
+  // SAFETY: The second query selects the track and scheduled days columns of LogRow.
+  const logs = logsResult.results as LogRow[];
   const intervalHistory = new Map<Track, number[]>();
   for (const row of logs) {
     if (row.track) intervalHistory.set(row.track, [...(intervalHistory.get(row.track) ?? []), row.scheduled_days_after]);

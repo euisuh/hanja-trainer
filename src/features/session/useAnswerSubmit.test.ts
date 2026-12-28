@@ -42,6 +42,62 @@ describe("profile-scoped pending reviews", () => {
     vi.unstubAllGlobals();
   });
 
+  it("quarantines mismatched keys and replays reviews in timestamp order", async () => {
+    const storage = localStorageStub();
+    vi.stubGlobal("localStorage", storage);
+    vi.stubGlobal("navigator", { onLine: true });
+    const first = { ...review("ordered", 0), answeredAt: "2026-09-01T10:00:00Z" };
+    const second = { ...review("ordered", 1), answeredAt: "2026-09-01T11:00:00Z" };
+    const store = (key: string, input: SubmitReviewRequest) =>
+      storage.setItem(`${storageKey}:entry:${encodeURIComponent(key)}`, JSON.stringify({ profileId: 1, input }));
+    store("1:ordered:1", second);
+    store("1:wrong:0", first);
+    store("1:ordered:0", first);
+    const submit = vi.spyOn(apiClient, "submitReviews").mockResolvedValue({ results: [response, response] });
+    setAnswerSubmitProfile(1);
+    await vi.waitFor(() => expect(pendingReviewCount(1)).toBe(0));
+    expect(submit).toHaveBeenCalledExactlyOnceWith(1, [first, second]);
+    expect(storage.getItem(`${storageKey}:entry:1%3Awrong%3A0`)).toBeNull();
+    expect(reviewSyncStatus(1)).toMatchObject({ rejectedCount: 1, errorCode: "invalid_stored_review" });
+  });
+
+  it("does not resubmit acknowledged reviews while storage deletion fails", async () => {
+    const storage = localStorageStub();
+    const remove = storage.removeItem.getMockImplementation()!;
+    storage.removeItem.mockImplementation(() => { throw new Error("storage blocked"); });
+    vi.stubGlobal("localStorage", storage);
+    vi.stubGlobal("navigator", { onLine: true });
+    const submit = vi.spyOn(apiClient, "submitReviews")
+      .mockResolvedValueOnce({ results: [response] })
+      .mockRejectedValue(new Error("duplicate submission"));
+    setAnswerSubmitProfile(1);
+    enqueuePendingReview(1, review("acknowledged", 0));
+    await flushPendingReviews(1);
+    await vi.waitFor(() => expect(pendingReviewCount(1)).toBe(0));
+    await flushPendingReviews(1);
+    expect(submit).toHaveBeenCalledTimes(1);
+    expect(storage.length).toBe(1);
+
+    storage.removeItem.mockImplementation(remove);
+    await flushPendingReviews(1);
+    expect(storage.length).toBe(0);
+    expect(submit).toHaveBeenCalledTimes(1);
+  });
+
+  it("quarantines malformed Unicode session IDs at startup", async () => {
+    const storage = localStorageStub();
+    const input = review("broken-\ud800", 0);
+    storage.setItem(`${storageKey}:entry:malformed`, JSON.stringify({ profileId: 1, input }));
+    vi.stubGlobal("localStorage", storage);
+    vi.resetModules();
+    const fresh = await import("./useAnswerSubmit");
+    expect(fresh.pendingReviewCount(1)).toBe(0);
+    expect(JSON.parse(fresh.exportRejectedReviews(1))).toEqual([
+      { profileId: 1, raw: { profileId: 1, input }, errorCode: "invalid_stored_review" },
+    ]);
+    fresh.resetAnswerSubmitForTests();
+  });
+
   it("keeps one profile's pending review while another profile syncs", async () => {
     const connection = { onLine: false };
     vi.stubGlobal("navigator", connection);
@@ -68,7 +124,7 @@ describe("profile-scoped pending reviews", () => {
     vi.stubGlobal("navigator", { onLine: true });
     const dispatchEvent = vi.fn();
     vi.stubGlobal("window", { dispatchEvent, clearTimeout: vi.fn(), setTimeout: vi.fn(() => 1) });
-    let rejectFirst!: (reason: unknown) => void;
+    let rejectFirst!: (reason: Error) => void;
     const first = new Promise<{ results: SubmitReviewResponse[] }>((_resolve, reject) => { rejectFirst = reject; });
     vi.spyOn(apiClient, "submitReviews")
       .mockReturnValueOnce(first)
@@ -182,29 +238,37 @@ describe("durable pending reviews", () => {
     fresh.resetAnswerSubmitForTests();
   });
 
-  it.each(["not json", '{"a":1}'])("preserves invalid stored data for export: %s", async (stored) => {
-    vi.stubGlobal("localStorage", localStorageStub(stored));
+  it.each([
+    ["not json", "not json", "invalid_stored_json"],
+    ['{"a":1}', { a: 1 }, "invalid_stored_queue"],
+  ])("quarantines invalid legacy data without exposing it to a profile: %s", async (stored, raw, errorCode) => {
+    const storage = localStorageStub(stored);
+    vi.stubGlobal("localStorage", storage);
     vi.resetModules();
     const fresh = await import("./useAnswerSubmit");
 
     expect(fresh.pendingReviewCount(1)).toBe(0);
-    expect(fresh.reviewSyncStatus(1).rejectedCount).toBe(1);
-    expect(JSON.parse(fresh.exportRejectedReviews(1))).toEqual([
-      expect.objectContaining({ errorCode: expect.stringMatching(/^invalid_stored_/) }),
-    ]);
+    expect(fresh.reviewSyncStatus(1).rejectedCount).toBe(0);
+    expect(JSON.parse(fresh.exportRejectedReviews(1))).toEqual([]);
+    fresh.discardRejectedReviews(1);
+    expect(storage.getItem(storageKey)).toBeNull();
+    expect(storedValues(storage, `${storageKey}:rejected:`)).toEqual([{ profileId: null, raw, errorCode }]);
     fresh.resetAnswerSubmitForTests();
   });
 
-  it("discards a malformed per-entry rejection", async () => {
+  it("discards a profile's rejection while preserving a malformed unowned entry", async () => {
     const storage = localStorageStub();
     const key = `${storageKey}:rejected:malformed`;
     storage.setItem(key, "null");
+    const ownedKey = `${storageKey}:rejected:owned`;
+    storage.setItem(ownedKey, JSON.stringify({ profileId: 1, raw: null, errorCode: "invalid_stored_rejection" }));
     vi.stubGlobal("localStorage", storage);
     vi.resetModules();
     const fresh = await import("./useAnswerSubmit");
 
     expect(() => fresh.discardRejectedReviews(1)).not.toThrow();
-    expect(storage.getItem(key)).toBeNull();
+    expect(storage.getItem(key)).toBe("null");
+    expect(storage.getItem(ownedKey)).toBeNull();
     fresh.resetAnswerSubmitForTests();
   });
 
@@ -234,10 +298,28 @@ describe("durable pending reviews", () => {
     setAnswerSubmitProfile(1);
     expect(() => enqueuePendingReview(1, review("private", 0))).not.toThrow();
     expect(pendingReviewCount(1)).toBe(1);
+    expect(reviewSyncStatus(1).storageFailed).toBe(true);
+    expect(reviewSyncStatus(2).storageFailed).toBe(false);
     connection.onLine = true;
     setAnswerSubmitProfile(1);
 
     await vi.waitFor(() => expect(pendingReviewCount(1)).toBe(0));
+  });
+
+  it("isolates unowned quarantined data from every profile", async () => {
+    const storage = localStorageStub();
+    const key = `${storageKey}:rejected:unowned`;
+    const raw = JSON.stringify({ profileId: null, raw: "private", errorCode: "invalid_stored_queue" });
+    storage.setItem(key, raw);
+    vi.stubGlobal("localStorage", storage);
+    vi.resetModules();
+    const fresh = await import("./useAnswerSubmit");
+
+    for (const profileId of [1, 2]) {
+      expect(fresh.exportRejectedReviews(profileId)).toBe("[]");
+      fresh.discardRejectedReviews(profileId);
+    }
+    expect(storage.getItem(key)).toBe(raw);
   });
 
   it("reports the latest permanent rejection code", async () => {
@@ -351,7 +433,7 @@ describe("durable pending reviews", () => {
     const connection = { onLine: false };
     vi.stubGlobal("localStorage", storage);
     vi.stubGlobal("navigator", connection);
-    let reject!: (error: unknown) => void;
+    let reject!: (error: Error) => void;
     vi.spyOn(apiClient, "submitReviews").mockImplementation(() => new Promise((_resolve, fail) => { reject = fail; }));
     setAnswerSubmitProfile(1);
     enqueuePendingReview(1, review("peer-lost", 0));
@@ -405,6 +487,57 @@ describe("durable pending reviews", () => {
     expect(pendingReviewCount(1)).toBe(4);
   });
 
+  it("keeps capacity per profile and does not evict when replacing a duplicate", () => {
+    const storage = localStorageStub();
+    vi.stubGlobal("localStorage", storage);
+    enqueuePendingReview(2, review("other-profile", 0));
+    for (let cardIndex = 0; cardIndex < 500; cardIndex += 1) enqueuePendingReview(1, review("full", cardIndex));
+    enqueuePendingReview(1, review("full", 499));
+    expect(pendingReviewCount(1)).toBe(500);
+    expect(pendingReviewCount(2)).toBe(1);
+    expect(storedValues(storage, `${storageKey}:rejected:`)).toHaveLength(0);
+    enqueuePendingReview(1, review("full", 500));
+    expect(pendingReviewCount(2)).toBe(1);
+    expect(storedValues(storage, `${storageKey}:rejected:`)).toHaveLength(1);
+  });
+
+  it("evicts by timestamp even when stored newest-first and the oldest reviews are in flight", async () => {
+    const storage = localStorageStub();
+    vi.stubGlobal("localStorage", storage);
+    vi.stubGlobal("navigator", { onLine: true });
+    let acknowledge: (value: { results: SubmitReviewResponse[] }) => void = () => {};
+    const submit = vi.spyOn(apiClient, "submitReviews")
+      .mockImplementationOnce(() => new Promise((resolve) => { acknowledge = resolve; }))
+      .mockImplementation(async (_profile, inputs) => ({ results: inputs.map(() => response) }));
+    const input = (index: number) => ({ ...review("reverse", index), answeredAt: new Date(Date.UTC(2026, 8, 1, 0, index)).toISOString() });
+    for (let index = 499; index >= 0; index -= 1) {
+      storage.setItem(`${storageKey}:entry:${encodeURIComponent(`1:reverse:${index}`)}`, JSON.stringify({ profileId: 1, input: input(index) }));
+    }
+    setAnswerSubmitProfile(1);
+    expect(submit).toHaveBeenCalledExactlyOnceWith(1, [0, 1, 2, 3].map(input));
+    enqueuePendingReview(1, input(500));
+    expect(JSON.parse(exportRejectedReviews(1))).toEqual([
+      { profileId: 1, errorCode: "queue_capacity", raw: { profileId: 1, input: input(4) } },
+    ]);
+    acknowledge({ results: [response, response, response, response] });
+    await vi.waitFor(() => expect(pendingReviewCount(1)).toBe(0));
+  });
+
+  it("refreshes a full rejection list with linear serialization", () => {
+    const storage = localStorageStub();
+    vi.stubGlobal("localStorage", storage);
+    for (let index = 0; index < 500; index += 1) {
+      storage.setItem(`${storageKey}:rejected:${index}`, JSON.stringify({ profileId: 1, raw: index, errorCode: "queue_capacity" }));
+    }
+    expect(reviewSyncStatus(1).rejectedCount).toBe(500);
+    const stringify = vi.spyOn(JSON, "stringify");
+    const status = reviewSyncStatus(1);
+    const calls = stringify.mock.calls.length;
+    stringify.mockRestore();
+    expect(status.rejectedCount).toBe(500);
+    expect(calls).toBeLessThanOrEqual(500);
+  });
+
   it("evicts the oldest review when the queue reaches its cap", () => {
     const storage = localStorageStub();
     vi.stubGlobal("localStorage", storage);
@@ -413,6 +546,7 @@ describe("durable pending reviews", () => {
       enqueuePendingReview(1, review("long-offline", cardIndex));
     }
 
+    // SAFETY: This prefix holds only the review rows enqueued above.
     const stored = storedValues(storage, `${storageKey}:entry:`) as Array<{ input: SubmitReviewRequest }>;
     expect(pendingReviewCount(1)).toBe(500);
     expect(stored).toHaveLength(500);

@@ -1,5 +1,11 @@
 apply plugin: 'com.android.application'
 
+def appVersion = new groovy.json.JsonSlurper().parse(rootProject.file('../package.json')).version
+def versionParts = appVersion.tokenize('.').collect { it.toInteger() }
+// Three decimal digits each for minor and patch keep Play version codes increasing.
+assert versionParts.size() == 3 && versionParts[0] < 2100 && versionParts[1..2].every { it < 1000 }
+
+
 android {
     namespace = "com.uiseoya.hanja"
     compileSdk = rootProject.ext.compileSdkVersion
@@ -7,8 +13,8 @@ android {
         applicationId "com.uiseoya.hanja"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 1
-        versionName "1.0"
+        versionCode (versionParts[0] * 1_000_000 + versionParts[1] * 1_000 + versionParts[2])
+        versionName appVersion
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.

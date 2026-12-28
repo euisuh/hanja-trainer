@@ -2,11 +2,20 @@ import { routeApiRequest } from "./api/router";
 import { serveAudio } from "./audio";
 
 export default {
-  fetch(request, env): Response | Promise<Response> {
+  async fetch(request, env, ctx?: ExecutionContext): Promise<Response> {
     const pathname = new URL(request.url).pathname;
     if (pathname.startsWith("/api/audio/")) return serveAudio(request, env.AUDIO);
-    if (pathname.startsWith("/api/")) {
-      return routeApiRequest(request, env);
+    if (pathname === "/api/v1/openapi.yaml" || pathname === "/embed/hanja-card.js" || pathname.startsWith("/datasets/")) {
+      const asset = await env.ASSETS.fetch(request);
+      const headers = new Headers(asset.headers);
+      headers.set("access-control-allow-origin", "*");
+      if (asset.ok && headers.get("content-type")?.split(";")[0].trim().toLowerCase() === "text/html") {
+        return new Response(null, { status: 404, headers: { "access-control-allow-origin": "*" } });
+      }
+      return new Response(asset.body, { status: asset.status, headers });
+    }
+    if (pathname === "/mcp" || pathname.startsWith("/api/")) {
+      return routeApiRequest(request, env, Date.now(), ctx);
     }
 
     return env.ASSETS.fetch(request);

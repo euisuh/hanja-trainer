@@ -1,5 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { expect, test, type Page } from "@playwright/test";
+import type { CreateSessionRequest, CurriculumResponse, ProfilesResponse, SettingsResponse, StartSessionRequest, StartSessionResponse, StatsResponse, SubmitReviewRequest } from "../shared/api";
 
 const npx = process.platform === "win32" ? "npx.cmd" : "npx";
 
@@ -11,14 +12,17 @@ function resetProfiles() {
   execFileSync(npx, ["wrangler", "d1", "execute", "hanja", "--local", "--file", "e2e/reset.sql"], { cwd: process.cwd(), stdio: "pipe" });
 }
 
-async function browserRequest(page: Page, path: string, method = "GET", body?: unknown) {
+type BrowserRequestBody = StartSessionRequest | SubmitReviewRequest[] | CreateSessionRequest;
+
+async function browserRequest<T = unknown>(page: Page, path: string, method: "GET" | "POST" = "GET", body?: BrowserRequestBody) {
   return page.evaluate(async ({ path: requestPath, method: requestMethod, body: requestBody }) => {
-    const response = await fetch(requestPath, {
-      method: requestMethod,
-      headers: requestMethod === "GET" ? undefined : { "content-type": "application/json", "x-hanja-profile-id": "1" },
+    const response = requestMethod === "GET" ? await fetch(requestPath) : await fetch(requestPath, {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-hanja-profile-id": "1" },
       body: requestBody === undefined ? undefined : JSON.stringify(requestBody),
     });
-    return { status: response.status, body: await response.json() as unknown };
+    const responseBody: T = await response.json();
+    return { status: response.status, body: responseBody };
   }, { path, method, body });
 }
 
@@ -35,7 +39,7 @@ test("keeps a stale tab's answer with its original profile", async ({ page, cont
   await expect(page.getByRole("button", { name: /레슨 시작/u })).toBeVisible();
   const started = page.waitForResponse((response) => response.url().endsWith("/api/session/start") && response.ok());
   await page.getByRole("button", { name: /레슨 시작/u }).click();
-  const session = await (await started).json() as { cards: Array<{ answerIndex: number }> };
+  const session: StartSessionResponse = await (await started).json();
 
   const other = await context.newPage();
   await other.goto("/home");
@@ -57,7 +61,7 @@ test("keeps a stale tab's answer with its original profile", async ({ page, cont
   await page.getByRole("button", { name: "나, PIN 필요" }).click();
   await page.getByRole("group", { name: /PIN 키패드/u }).pressSequentially("1234");
   await synced;
-  await expect.poll(async () => ((await browserRequest(page, "/api/stats")).body as { answered: number }).answered).toBe(1);
+  await expect.poll(async () => (await browserRequest<StatsResponse>(page, "/api/stats")).body.answered).toBe(1);
   await expect.poll(() => page.evaluate(() => Object.keys(localStorage).filter((key) => key.startsWith("hanja-trainer:pending-reviews:entry:")).length)).toBe(0);
 });
 
@@ -71,7 +75,7 @@ test("switches profiles without leaking progress or browser state", async ({ pag
     UPDATE profile SET name = '민지', timezone = '${alternateTimezone}', onboarded_at = 1 WHERE id = 1;
     INSERT INTO profile (name) VALUES ('준');
   `);
-  const publicProfiles = await (await page.request.get("/api/profiles")).json() as { profiles: Array<{ id: number; name: string }> };
+  const publicProfiles: ProfilesResponse = await (await page.request.get("/api/profiles")).json();
   const secondId = publicProfiles.profiles.find((profile) => profile.name === "준")!.id;
 
   for (let attempt = 0; attempt < 4; attempt += 1) {
@@ -111,7 +115,7 @@ test("switches profiles without leaking progress or browser state", async ({ pag
   await page.keyboard.type("0000");
   await expect(page.locator(".pin-message")).toContainText("초 후 다시 시도할 수 있습니다.");
 
-  executeSql("UPDATE profile SET pin_failures = 0, pin_locked_until = NULL WHERE id = 1;");
+  executeSql("UPDATE profile SET pin_failures = 0, pin_locked_until = NULL, untrusted_pin_failures = 0, untrusted_locked_until = NULL WHERE id = 1;");
   await page.getByRole("button", { name: "프로필 선택" }).click();
   let releaseUnlock!: () => void;
   let unlockStarted!: () => void;
@@ -136,9 +140,9 @@ test("switches profiles without leaking progress or browser state", async ({ pag
   await page.unroute("**/api/pin/unlock");
   await expect(page.locator(".active-profile strong")).toHaveText("민지");
 
-  const started = await browserRequest(page, "/api/session/start", "POST", { mode: "lesson", tracks: ["kr"], limit: 1 });
+  const started = await browserRequest<StartSessionResponse>(page, "/api/session/start", "POST", { mode: "lesson", tracks: ["kr"], limit: 1 });
   expect(started.status).toBe(200);
-  const session = started.body as { sessionId: string; cards: Array<{ characterKey: string; track: "kr" | "jp" | "cn" }> };
+  const session = started.body;
   const reviewed = await browserRequest(page, "/api/reviews/batch", "POST", [{
     sessionId: session.sessionId,
     cardIndex: 0,
@@ -192,7 +196,7 @@ test("switches profiles without leaking progress or browser state", async ({ pag
   const secondProfile = (await browserRequest(page, "/api/profile")).body;
   expect(secondProfile).toMatchObject({ id: secondId, name: "준", xp: 0, todayXp: 0, streak: 0, longestStreak: 0 });
   expect((await browserRequest(page, "/api/stats")).body).toMatchObject({ answered: 0, skipped: 0, streak: 0, longestStreak: 0 });
-  const curriculum = (await browserRequest(page, "/api/curriculum?track=kr")).body as { units: Array<{ nodes: Array<{ state: string }> }> };
+  const curriculum = (await browserRequest<CurriculumResponse>(page, "/api/curriculum?track=kr")).body;
   expect(curriculum.units.flatMap((unit) => unit.nodes).every((node) => node.state !== "done")).toBe(true);
   expect(await page.evaluate((profileId) => ({ first: localStorage.getItem("hanja-trainer:track-imbalance-snoozes:1"), second: localStorage.getItem(`hanja-trainer:track-imbalance-snoozes:${profileId}`) }), secondId)).toEqual({ first: expect.any(String), second: null });
 
@@ -200,7 +204,8 @@ test("switches profiles without leaking progress or browser state", async ({ pag
   await page.goto("/stats");
   const timezonePatched = page.waitForResponse((response) => {
     if (!response.url().endsWith("/api/settings") || response.request().method() !== "PATCH" || !response.ok()) return false;
-    return (response.request().postDataJSON() as { timezone?: string }).timezone === browserTimezone;
+    const settings: Partial<SettingsResponse> = response.request().postDataJSON();
+    return settings.timezone === browserTimezone;
   });
   await page.getByRole("button", { name: "프로필 전환" }).click();
   await expect(page.getByRole("heading", { name: "누가 학습하나요?" })).toBeVisible();

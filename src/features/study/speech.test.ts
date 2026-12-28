@@ -30,8 +30,9 @@ function stream(stops: { count: number }): MediaStream {
 
 describe("study speech voices", () => {
   it("omits missing Japanese readings from generated and fallback speech", () => {
-    expect(joinSpokenReadings("デン", "なし")).toBe("デン");
-    expect(joinSpokenReadings("なし", "こ-む")).toBe("こ-む");
+    expect(joinSpokenReadings("デン", null)).toBe("デン");
+    expect(joinSpokenReadings(null, "こ-む")).toBe("こ-む");
+    expect(joinSpokenReadings("リ", "なし")).toBe("リ、なし");
   });
 
   it("uses only the requested locale and normalizes underscores", () => {

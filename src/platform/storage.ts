@@ -45,7 +45,10 @@ export function set(prefix: string, key: string, value: unknown): boolean {
 
 export function remove(prefix: string, key: string) {
   mirror(`${prefix}${key}`, null);
-  try { localStorage.removeItem(`${prefix}${key}`); } catch { /* Storage failure must not block learning. */ }
+  try {
+    localStorage.removeItem(`${prefix}${key}`);
+    return true;
+  } catch { return false; }
 }
 
 const RESTORE_TIMEOUT_MS = 2_000;

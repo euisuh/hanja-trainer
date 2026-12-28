@@ -37,8 +37,9 @@ export function runServer() {
   const port = parsePort(process.env.E2E_PORT ?? "8787");
   const logPath = join(root, "test-results", "wrangler.log");
   mkdirSync(dirname(logPath), { recursive: true });
-  // e2e drives multi-profile flows through the anonymous profile list.
-  const npm = npmInvocation(["run", "dev", "--", "--port", String(port), "--var", "ALLOW_PROFILE_LIST:true"]);
+  // e2e drives multi-profile flows through the anonymous profile list and unlocks
+  // far more than 10 times a minute from one IP; PIN lockout itself stays enforced.
+  const npm = npmInvocation(["run", "dev", "--", "--port", String(port), "--var", "ALLOW_PROFILE_LIST:true", "--var", "DISABLE_PIN_LIMIT:true"]);
   const log = openSync(logPath, "w");
   let child;
   try {

@@ -8,6 +8,7 @@ import { trackThemes } from "../features/tracks/trackTheme";
 import { apiClient, ApiClientError } from "../lib/apiClient";
 import type { ApiReviewState, CharacterDetailResponse } from "../../shared/api";
 import type { Track } from "../../shared/types";
+import characterSources from "virtual:character-sources";
 import "../features/detail/detail.css";
 
 function variantLine(character: CharacterDetailResponse): string {
@@ -30,6 +31,7 @@ export function DetailScreen() {
   const tracks = available.map((entry) => entry.track);
   const [active, setActive] = useState<Track>(tracks[0] ?? "kr");
   const back = useCallback(() => {
+    // SAFETY: The app passes a pathname in the optional from navigation state.
     const from = (location.state as { from?: string } | null)?.from;
     navigate(from ?? "/home");
   }, [location.state, navigate]);
@@ -42,6 +44,7 @@ export function DetailScreen() {
       setNotFound(false);
       setLoadError("");
       setActive(detail.tracks.find((entry) => enabled.includes(entry.track))?.track ?? "kr");
+    // oxlint-disable-next-line anti-slop/no-unknown-parameters -- Treat the rejected API promise as untyped until checked.
     }).catch((caught: unknown) => {
       if (controller.signal.aborted) return;
       if (caught instanceof ApiClientError && caught.status === 404) setNotFound(true);
@@ -78,16 +81,17 @@ export function DetailScreen() {
     return state ? [[entry.track, state] as const] : [];
   }));
   const activeState = stateByTrack.get(active);
+  const heroStyle: CSSProperties & { "--detail-font": string } = { "--detail-font": trackThemes[character.tracks[0]?.track ?? "kr"].font };
   return (
     <section className="detail-screen">
       <button className="detail-back" onClick={back} type="button">← 뒤로 (Esc)</button>
       <div className="detail-overview">
-        <article className="detail-hero" style={{ "--detail-font": trackThemes[character.tracks[0]?.track ?? "kr"].font } as CSSProperties}>
+        <article className="detail-hero" style={heroStyle}>
           <strong>{character.key}</strong>
           <small>{variantLine(character)}</small>
         </article>
         <div className="detail-tracks">
-          {available.map((entry) => <TrackPanel entry={entry} key={entry.track} onyomiScript={onyomiScript} />)}
+          {available.map((entry) => <TrackPanel entry={entry} key={entry.track} onyomiScript={onyomiScript} sourceFile={characterSources[`${character.key}:${entry.track}`]} />)}
         </div>
       </div>
       {tracks.length === 0 ? <p className="detail-empty detail-empty--standalone">활성화된 트랙에 이 글자가 없습니다.</p> : (

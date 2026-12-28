@@ -33,6 +33,9 @@ function installTalkMocks() {
     }
   }
   Object.defineProperty(window, "MediaRecorder", { configurable: true, value: TestRecorder });
+  // Real on-device recognition crashes headless Chrome; the test grades by hand, so report it as absent.
+  Object.defineProperty(window, "SpeechRecognition", { configurable: true, value: undefined });
+  Object.defineProperty(window, "webkitSpeechRecognition", { configurable: true, value: undefined });
   HTMLMediaElement.prototype.play = () => Promise.resolve();
   Object.defineProperty(navigator, "mediaDevices", { configurable: true, value: {
     getUserMedia: async () => ({ getTracks: () => [{ stop: () => undefined }] }),

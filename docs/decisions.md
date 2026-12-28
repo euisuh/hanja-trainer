@@ -38,9 +38,9 @@ Context: learners need playback and a comparison with the line they attempted.
 Decision: use [local recording](../src/features/study/speech.ts) and optional
 [browser recognition](../src/features/study/recognition.ts); the shadowing UI
 compares text. This app stores no recording or transcript in its backend.
-Consequence: feedback is not a pronunciation score. Browser support varies;
-recognition is browser-provided and the implementation does not guarantee that
-the browser processes it entirely on-device. Attempt grades and metrics still
+Consequence: feedback is not a pronunciation score. Automatic comparison requires
+local recognition (`processLocally`) and an installed language pack; otherwise
+the learner self-grades. Attempt grades and metrics still
 persist through [conversation attempts](../worker/api/conversationAttempts.ts).
 
 ## Per-visitor guest sandboxes

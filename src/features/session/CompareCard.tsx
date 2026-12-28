@@ -5,7 +5,7 @@ import { trackThemes } from "../tracks/trackTheme";
 
 function reading(entry: TrackEntry, onyomiScript: OnyomiScript): string {
   if (entry.track === "kr") return entry.reading;
-  if (entry.track === "jp") return `${onyomiScript === "hiragana" ? toHiragana(entry.on) : entry.on} · ${entry.kun}`;
+  if (entry.track === "jp") return [entry.on && (onyomiScript === "hiragana" ? toHiragana(entry.on) : entry.on), entry.kun].filter(Boolean).join(" · ");
   return entry.pinyin;
 }
 

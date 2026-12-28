@@ -2,16 +2,16 @@
 
 [Documentation index](README.md)
 
-
-`android/` and `ios/` wrap the same SPA; see [mobile roadmap](mobile-roadmap.md). The app
-talks to the deployed Worker at `https://hanja.uiseoya.com`, so native sign-in
-needs a Worker that includes bearer tokens and Capacitor CORS.
+`android/` and `ios/` wrap the same SPA; see `docs/mobile-roadmap.md`. The app
+talks to the Worker specified by `VITE_API_ORIGIN`. Native sign-in needs a
+Worker that includes bearer tokens and Capacitor CORS.
 
 Requirements: Node 22+, Xcode for iOS, Android Studio with JDK 21 for Android.
 
 ```sh
-npm run ios       # builds with VITE_API_ORIGIN, syncs, opens Xcode
-npm run android   # builds with VITE_API_ORIGIN, syncs, opens Android Studio
+export VITE_API_ORIGIN=https://hanja.uiseoya.com
+npm run ios       # builds, syncs, opens Xcode
+npm run android   # builds, syncs, opens Android Studio
 ```
 
 `npm run build:mobile` only builds and runs `cap sync`. Rerun it after every web
@@ -34,9 +34,6 @@ Capacitor Preferences and restore missing localStorage entries before loading
 the app. Existing local values win, and entries from older builds are backed
 up at startup. Web builds keep localStorage only. The mirror is asynchronous:
 an abrupt process kill before a write finishes, or a native storage failure,
-can leave only the localStorage copy. This does not provide offline card
-downloads or persist the sign-in token (tracked separately in #288).
-
-
-Distribution steps: [store release](store-release.md). The roadmap records the
-original plan; [architecture](architecture.md) describes the current implementation.
+can leave only the localStorage copy. Native sign-in tokens are stored separately in app-sandboxed Capacitor
+Preferences. PIN sessions expire within two hours. Guest tokens expire after
+seven days of inactivity or 30 days from profile creation, whichever comes first.

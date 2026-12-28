@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { ApiClientError, apiClient } from "../../lib/apiClient";
-import type { PublicProfile } from "../../../shared/api";
+import type { CreateProfileRequest, PublicProfile } from "../../../shared/api";
 import { useFocusTrap } from "../../lib/useFocusTrap";
 import { Keypad } from "../pin/Keypad";
 
@@ -10,11 +10,10 @@ function limitedName(value: string): string {
   return [...value].slice(0, 24).join("");
 }
 
-function failureMessage(caught: unknown): string {
+function failureMessage(caught: Error | null): string {
   if (caught instanceof ApiClientError && caught.code === "admin_pin_required") return "프로필을 추가하려면 먼저 관리자 PIN을 설정해 주세요.";
   if (caught instanceof ApiClientError && caught.code === "profile_limit") return "프로필은 최대 5개까지 만들 수 있습니다.";
-  if (caught instanceof Error) return caught.message;
-  return "프로필을 변경하지 못했습니다.";
+  return caught?.message ?? "프로필을 변경하지 못했습니다.";
 }
 
 export function ProfileSettings() {
@@ -27,6 +26,7 @@ export function ProfileSettings() {
   const [renameId, setRenameId] = useState<number | null>(null);
   const [renameName, setRenameName] = useState("");
   const [deleteTarget, setDeleteTarget] = useState<PublicProfile | null>(null);
+  const [resetTarget, setResetTarget] = useState<PublicProfile | null>(null);
   const [pending, setPending] = useState(false);
   const [message, setMessage] = useState("");
   const cancelDelete = useRef<HTMLButtonElement>(null);
@@ -41,9 +41,15 @@ export function ProfileSettings() {
 
   useEffect(() => {
     const controller = new AbortController();
-    void apiClient.profiles(controller.signal).then((result) => setProfiles(result.profiles)).catch((caught: unknown) => {
-      if (!controller.signal.aborted) setMessage(failureMessage(caught));
-    });
+    async function loadProfiles() {
+      try {
+        const result = await apiClient.profiles(controller.signal);
+        setProfiles(result.profiles);
+      } catch (caught) {
+        if (!controller.signal.aborted) setMessage(failureMessage(caught instanceof Error ? caught : null));
+      }
+    }
+    void loadProfiles();
     return () => controller.abort();
   }, []);
 
@@ -73,6 +79,21 @@ export function ProfileSettings() {
     setPinStage(null);
     setPin("");
     setFirstPin("");
+    setResetTarget(null);
+  }
+
+  async function resetPin(target: PublicProfile, pinValue: string) {
+    setPending(true);
+    setMessage("");
+    try {
+      await apiClient.resetProfilePin(target.id, pinValue);
+      resetCreate();
+      setMessage(`${target.name}의 PIN을 재설정했습니다.`);
+    } catch (caught) {
+      setMessage(failureMessage(caught instanceof Error ? caught : null));
+    } finally {
+      setPending(false);
+    }
   }
 
   async function create(pinValue?: string) {
@@ -81,12 +102,14 @@ export function ProfileSettings() {
     setPending(true);
     setMessage("");
     try {
-      await apiClient.createProfile({ name: trimmed, ...(pinValue ? { pin: pinValue } : {}) });
+      const request: CreateProfileRequest = { name: trimmed };
+      if (pinValue) request.pin = pinValue;
+      await apiClient.createProfile(request);
       await refresh();
       resetCreate();
       setMessage(`${trimmed} 프로필을 만들었습니다.`);
     } catch (caught) {
-      setMessage(failureMessage(caught));
+      setMessage(failureMessage(caught instanceof Error ? caught : null));
     } finally {
       setPending(false);
     }
@@ -107,7 +130,8 @@ export function ProfileSettings() {
       setMessage("PIN이 일치하지 않습니다. 다시 입력해 주세요.");
       return;
     }
-    await create(value);
+    if (resetTarget) await resetPin(resetTarget, value);
+    else await create(value);
   }
 
   async function saveRename(profileId: number) {
@@ -121,7 +145,7 @@ export function ProfileSettings() {
       setRenameId(null);
       setMessage(`${trimmed}(으)로 이름을 바꿨습니다.`);
     } catch (caught) {
-      setMessage(failureMessage(caught));
+      setMessage(failureMessage(caught instanceof Error ? caught : null));
     } finally {
       setPending(false);
     }
@@ -138,7 +162,7 @@ export function ProfileSettings() {
       setDeleteTarget(null);
       setMessage(`${deletedName} 프로필을 삭제했습니다.`);
     } catch (caught) {
-      setMessage(failureMessage(caught));
+      setMessage(failureMessage(caught instanceof Error ? caught : null));
     } finally {
       setPending(false);
     }
@@ -166,6 +190,7 @@ export function ProfileSettings() {
                     <span><strong>{profile.name}</strong>{profile.isAdmin && <small>관리자</small>}</span>
                     <div>
                       <button disabled={pending} onClick={() => { setRenameId(profile.id); setRenameName(profile.name); setMessage(""); }} type="button" aria-label={`${profile.name} 이름 변경`}>이름 변경</button>
+                      {!profile.isAdmin && <button disabled={pending} onClick={() => { resetCreate(); setResetTarget(profile); setPinStage("first"); setMessage(""); }} type="button" aria-label={`${profile.name} PIN 재설정`}>PIN 재설정</button>}
                       {!profile.isAdmin && <button className="profile-setting__delete" disabled={pending} onClick={(event) => { deleteTrigger.current = event.currentTarget; setDeleteTarget(profile); }} type="button" aria-label={`${profile.name} 프로필 삭제`}>삭제</button>}
                     </div>
                   </>
@@ -184,7 +209,13 @@ export function ProfileSettings() {
             </div>
           )}
 
-          {createOpen ? (
+          {resetTarget ? (
+            <div className="profile-setting__create">
+              <strong>{resetTarget.name} {pinStage === "first" ? "새 PIN 입력" : "새 PIN 확인"}</strong>
+              <Keypad disabled={pending} onChange={setPin} onComplete={completePin} value={pin} />
+              <button disabled={pending} onClick={resetCreate} type="button">재설정 취소</button>
+            </div>
+          ) : createOpen ? (
             <div className="profile-setting__create">
               {pinStage ? (
                 <>

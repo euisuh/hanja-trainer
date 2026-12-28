@@ -112,6 +112,7 @@ main,
 }
 
 .review-sync-status span {
+  word-break: keep-all;
   flex: 1;
   min-width: 0;
   overflow-wrap: anywhere;

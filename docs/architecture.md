@@ -8,7 +8,9 @@
 router, dispatches other `/api/*` requests to [the router](../worker/api/router.ts),
 and delegates remaining paths to the `ASSETS` binding. [Wrangler config](../wrangler.jsonc)
 binds `DB` to D1 database `hanja`, `AUDIO` to R2 bucket `hanja-audio`, and serves
-`dist/client` with SPA fallback. The browser SPA and API use one origin.
+`dist/client` with SPA fallback (production deploys use
+[wrangler.production.jsonc](../wrangler.production.jsonc)). The Worker also serves
+the [public dictionary API, dataset, embed and MCP endpoint](public-data.md). The browser SPA and API use one origin.
 Capacitor bundles that SPA and calls the deployed API using bearer tokens.
 
 ```mermaid
@@ -72,7 +74,7 @@ sequenceDiagram
 [Queue building](../shared/buildQueue.ts) selects due cards, mixes due and fresh
 cards for lessons, constructs distractors and inserts eligible word/comparison
 cards. It runs on the Worker via `worker/api/cards.ts`, not in the browser.
-[Offline timing rules](deployment.md#offline-review-times) preserve event times
+[Offline timing rules](operations.md#offline-review-times) preserve event times
 without moving current FSRS state backward. The queue does not download cards
 for offline study. Native Preferences mirroring is asynchronous; see
 [mobile storage limits](mobile.md).
@@ -101,7 +103,7 @@ application tables. Learner tables use `profile_id` to separate profiles.
 | `conv_checkins` | Practice diary (`unit_id`, `at`, `note`). |
 
 Migrations are append-only after reaching shared environments. See
-[migration rollout](deployment.md#d1-migrations). Checked-in datasets are loaded
+[migration rollout](operations.md#d1-migrations). Checked-in datasets are loaded
 by the idempotent seed script; learner history is separate from source content.
 
 ## Auth and guest model
@@ -113,7 +115,7 @@ and each profile's `pin_secret`. Browser sessions use `hanja_session` with
 two-hour token window and no persistent cookie age. PIN changes rotate secrets.
 A lone PIN-less profile is public by design, not an Internet account system.
 Admin recovery codes and profile lockouts are described in
-[optional profile PIN](deployment.md#optional-profile-pin).
+[optional profile PIN](operations.md#optional-profile-pin).
 
 A trusted browser may list real profiles through a real session or a signed
 `hanja_device` cookie from PIN unlock/recovery (400 days). Otherwise only the
@@ -142,7 +144,7 @@ its sandbox. Server-clock `demo_active_at` is checked and refreshed atomically;
 expired profiles are rejected, then deleted on the next guest creation.
 Guests cannot manage profiles or credentials and do not count toward the
 five-real-profile limit. Full privacy/setup details:
-[development](development.md#profile-list-privacy-and-guest-accounts).
+[operations](operations.md#profile-list-privacy-and-guest-accounts).
 
 ## Talk content pipeline
 
@@ -167,9 +169,9 @@ five-real-profile limit. Full privacy/setup details:
    browser speech synthesis fallback where clips are missing.
 
 Recording blobs and transcripts stay in frontend memory and are not sent to
-this app's Worker or D1. Browser-provided recognition is optional; the code does
-not force local-only processing by the browser's recognition provider. Only
-practice results/metrics are submitted. See [speech decision](decisions.md#device-side-speech-feedback).
+this app's Worker or D1. Automatic comparison runs only when the browser offers
+local recognition with an installed language pack; otherwise the learner
+self-grades. Only practice results/metrics are submitted. See [speech decision](decisions.md#device-side-speech-feedback).
 
 ## Directory map
 

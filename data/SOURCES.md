@@ -56,6 +56,9 @@ character units. Historical `jlpt_old` fallbacks are not mixed into the new
 scale. `なし` truthfully marks a missing on'yomi or kun'yomi.
 For linked shinjitai/kyūjitai rows, `strokeCount` comes from the canonical
 key's pinned `kanji-data` entry while the Japanese readings use the JP glyph.
+An absent Japanese reading is stored as JSON `null` and seeded as a standalone
+hyphen, which the index excludes. The kana `なし` is the attested kun reading
+for 梨 and is searchable.
 
 `scripts/generate-jp-jlpt.mjs` reproduces the five JLPT files from the exact
 `kanji-data`, `shinjitai-table`, and HanjaDict pins above. It performs no
